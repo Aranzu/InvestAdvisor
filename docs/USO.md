@@ -17,8 +17,12 @@ En `.secrets/llm.json`, `model_analysis` usa DeepSeek Pro para el análisis y
 ## Flujo diario con la estrategia v11
 
 1. Deja el export de XTB en `posiciones/` despues del cierre.
-2. `swing stats` (incluye el **Panel v11**: stop duro, pesos, riesgo, alarma de -20 %) y
-   `swing review` (ordenes por regla, sin IA). Con `llm.enabled: false` no se usa ninguna API.
+2. `swing stats` (indicadores) → analisis de Claude Code en `state/analisis_cierre.md`
+   (primera linea `Datos al: AAAA-MM-DD`) → `swing review` (ordenes por regla, sin IA), que
+   ejecuta `stats` por dentro, incluye ese analisis en el Veredicto y deja los dos informes
+   en `output/`. El **Panel v11** (stop duro, pesos, riesgo, alarma de -20 %) va en
+   el `stats`. Usa `swing stats` solo si quieres unicamente el informe de indicadores.
+   Con `llm.enabled: false` no se usa ninguna API.
 3. Claude Code valida con la skill `/revision-cierre` (ver `CLAUDE.md`).
 4. `swing screen` filtra compras con calidad (F-Score >= 7, margen operativo y FCF positivos) y
    momentum 12-1 en el tercio superior (`config/strategy.yaml`, secciones `fundamentals` y

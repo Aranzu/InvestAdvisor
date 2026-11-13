@@ -1116,6 +1116,12 @@ def _v11_section(v11: Mapping[str, object]) -> list[str]:
         names = [str(x) for x in _list(summary.get(key))]
         if names:
             lines.append(f"- {label}: {', '.join(names)}.")
+    splits = [str(x) for x in _list(summary.get("splits"))]
+    if splits:
+        lines.append(
+            f"- **Split detectado:** {', '.join(splits)}. Los niveles del ledger se reescalaron; "
+            "revisa que el precio de entrada del export tambien este ajustado."
+        )
     blocks = [str(x) for x in _list(summary.get("buy_blocks"))]
     lines.append(f"- Compras nuevas bloqueadas: {'; '.join(blocks)}." if blocks else "- Compras nuevas: sin bloqueos.")
     pending = [str(x) for x in _list(summary.get("pending"))]

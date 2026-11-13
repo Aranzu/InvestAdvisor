@@ -59,6 +59,45 @@ def _num(value: object) -> float | None:
     return number if number == number else None  # descarta NaN
 
 
+#: Razones de split habituales; el inverso (split inverso) tambien se reconoce.
+STANDARD_SPLITS = (2, 3, 4, 5, 6, 8, 10, 15, 20, 25, 30, 40, 50)
+_SPLIT_TOLERANCE = 0.15
+_VALUE_CONTINUITY = (0.7, 1.4)
+
+
+def detect_split(
+    last_price: float | None,
+    price: float,
+    last_value: float | None,
+    value: float | None,
+) -> float | None:
+    """Factor de un split entre dos corridas, o ``None``.
+
+    Un split cambia el precio por una razon estandar y deja el **valor** de la posicion
+    casi igual (n acciones por 1 con precio / n). Un desplome real mueve ambos, asi que la
+    continuidad del valor distingue un split de una caida. Devuelve ``n`` (n:1) o ``1/n``
+    (split inverso); sin valores previos no se puede confirmar y no detecta nada.
+    """
+    if last_price is None or last_price <= 0.0 or price <= 0.0:
+        return None
+    if last_value is None or value is None or last_value <= 0.0 or value <= 0.0:
+        return None
+    low, high = _VALUE_CONTINUITY
+    if not low <= value / last_value <= high:
+        return None
+    ratio = last_price / price
+    for n in STANDARD_SPLITS:
+        if abs(ratio / n - 1.0) <= _SPLIT_TOLERANCE:
+            return float(n)
+        if abs(ratio * n - 1.0) <= _SPLIT_TOLERANCE:
+            return 1.0 / n
+    return None
+
+
+def _split_label(factor: float) -> str:
+    return f"{factor:g}:1" if factor >= 1.0 else f"1:{1.0 / factor:g}"
+
+
 def should_persist(today: dt.date, cfg: V11Config) -> bool:
     """El ledger solo se escribe desde ``start_date``: antes, el panel es una vista previa."""
     return today >= cfg.start_date
@@ -83,6 +122,7 @@ def evaluate(
     calendar = SessionCalendar.us()
     new_ledger: dict[str, dict[str, Any]] = {}
     rows: list[dict[str, Any]] = []
+    splits: list[str] = []
 
     for item in positions:
         ticker = str(item.get("ticker") or "")
@@ -98,15 +138,23 @@ def evaluate(
             continue
 
         stop_pct = hard_stop_pct(atr_pct, cfg)
+        value_clp = _num(item.get("value_clp"))
         prior = dict(ledger.get(ticker) or {})
+        split_factor: float | None = None
         if prior:
+            split_factor = detect_split(
+                _num(prior.get("last_price")), price, _num(prior.get("last_value_clp")), value_clp
+            )
+            scale = split_factor or 1.0  # los niveles del ledger estan en precio previo al split
             anchor_kind = str(prior.get("anchor") or ANCHOR_ENTRY)
-            anchor_price = float(prior["anchor_price"])
+            anchor_price = float(prior["anchor_price"]) / scale
             anchor_date = str(prior.get("anchor_date") or today.isoformat())
-            r_unit = float(prior["r_unit"])
-            prior_stop = float(prior["hard_stop"])
-            peak = max(float(prior.get("peak_price") or anchor_price), price)
+            r_unit = float(prior["r_unit"]) / scale
+            prior_stop = float(prior["hard_stop"]) / scale
+            peak = max(float(prior.get("peak_price") or prior["anchor_price"]) / scale, price)
             alarm_date = prior.get("alarm_date")
+            if split_factor is not None:
+                splits.append(f"{ticker} {_split_label(split_factor)}")
         else:
             use_entry = not bootstrap and entry is not None and entry > 0
             anchor_kind = ANCHOR_ENTRY if use_entry else ANCHOR_TRANSITION
@@ -180,6 +228,8 @@ def evaluate(
             "hard_stop": stop,
             "peak_price": peak,
             "alarm_date": alarm_date,
+            "last_price": price,
+            "last_value_clp": value_clp,
         }
 
     factor_set = set(factor_tickers)
@@ -216,8 +266,9 @@ def evaluate(
         "overweight": [r["ticker"] for r in rows if STATUS_OVERWEIGHT in r["flags"]],
         "overrisk": [r["ticker"] for r in rows if STATUS_OVERRISK in r["flags"]],
         "buy_blocks": blocks,
+        "splits": splits,
         "bootstrap": bootstrap,
-        "pending": ["F-Score", "ranking de momentum", "trailing Chandelier", "R9 promediar", "R11 re-entrada"],
+        "pending": ["trailing Chandelier", "R9 promediar", "R11 re-entrada"],
     }
     return {"positions": rows, "summary": summary, "ledger": new_ledger}
 

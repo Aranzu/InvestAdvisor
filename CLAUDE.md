@@ -8,8 +8,10 @@ apalancamiento, aportes mensuales, patrimonio en CLP. **Recomienda, nunca ejecut
 1. El usuario deja el export de XTB (`.xlsx`) en `posiciones/` **después del cierre**.
 2. El motor calcula indicadores y aplica las reglas de riesgo de forma determinista
    (`swing stats`, `swing review`, `swing screen`).
-3. **Claude Code es el validador final**: lee los informes, investiga (web, agentes,
-   skills), revisa tesis y fundamentales, y entrega las órdenes con su motivo.
+3. **Claude Code es el validador final**, y su análisis va **antes** del review: corre
+   `swing stats`, investiga (web, agentes, skills), escribe `state/analisis_cierre.md`
+   (primera línea `Datos al: AAAA-MM-DD`) y recién entonces corre `swing review`, que lo
+   incluye en su Veredicto. Si la fecha no coincide con el cierre, no se incluye.
 4. También revisa el mercado para proponer compras que pasen el filtro v11.
 
 No se usa ninguna API de IA externa (`llm.enabled: false` en `config/strategy.yaml`).
@@ -39,6 +41,9 @@ Para el flujo completo usar la skill **`/revision-cierre`**.
 .venv\Scripts\ruff.exe check src tests
 ```
 Cada corrida borra los informes anteriores de `output/`. `stats --offline` usa solo caché.
+**Tras cada `review`, `stats` o `screen`, entrega siempre el enlace al informe generado**
+(link markdown con la ruta relativa en `output/`, la que imprime el comando) para que el
+usuario lo abra con un clic.
 
 ## Mapa del código
 - `core/` puro (sin disco ni red): `v11.py` (reglas v11), `piotroski.py`, `compliance.py`

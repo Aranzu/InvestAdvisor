@@ -194,3 +194,36 @@ def test_una_posicion_cerrada_sale_del_ledger(cfg: V11Config) -> None:
 def test_el_ledger_solo_se_persiste_desde_start_date(cfg: V11Config) -> None:
     assert not v11.should_persist(dt.date(2026, 11, 13), cfg)
     assert v11.should_persist(dt.date(2026, 11, 16), cfg)
+
+
+def test_detecta_un_split_por_continuidad_del_valor(cfg: V11Config) -> None:
+    # Split 8:1: el precio cae a 1/8 y el valor de la posicion queda casi igual.
+    first = _run(cfg, [{**_pos("AAA", 800.0, 800.0, atr=5.0), "value_clp": 1_000_000.0}])
+    stop_before = first["ledger"]["AAA"]["hard_stop"]
+    out = _run(
+        cfg,
+        [{**_pos("AAA", 101.0, 100.0, atr=5.0), "value_clp": 1_010_000.0}],
+        ledger=first["ledger"],
+        today=TODAY + dt.timedelta(days=4),
+    )
+    row = out["positions"][0]
+    assert out["summary"]["splits"] == ["AAA 8:1"]
+    assert row["hard_stop"] == pytest.approx(stop_before / 8.0)
+    assert v11.STATUS_STOP not in row["flags"]
+
+
+def test_un_desplome_real_no_es_un_split(cfg: V11Config) -> None:
+    first = _run(cfg, [{**_pos("AAA", 800.0, 800.0, atr=5.0), "value_clp": 1_000_000.0}])
+    crash = _run(
+        cfg,
+        [{**_pos("AAA", 100.0, 800.0, atr=5.0), "value_clp": 125_000.0}],  # -87 %, valor tambien -87 %
+        ledger=first["ledger"],
+    )
+    assert crash["summary"]["splits"] == []
+    assert v11.STATUS_STOP in crash["positions"][0]["flags"]
+
+
+def test_split_inverso_y_sin_datos_previos() -> None:
+    assert v11.detect_split(10.0, 40.0, 1_000.0, 1_020.0) == pytest.approx(0.25)  # 1:4
+    assert v11.detect_split(None, 10.0, 1_000.0, 1_000.0) is None
+    assert v11.detect_split(80.0, 10.0, None, 1_000.0) is None

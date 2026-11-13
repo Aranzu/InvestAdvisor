@@ -106,6 +106,13 @@ no se opera.
 - **La IA externa esta desactivada** (`llm.enabled: false`): no se usa ninguna API key.
   El motor entrega el informe determinista y **Claude Code, con el proceso en contexto,
   valida las decisiones finales** (lectura de tesis, fundamentales, coherencia con v11).
+- **Orden del flujo:** `swing stats` (indicadores) -> analisis de Claude Code escrito en
+  `state/analisis_cierre.md` (primera linea `Datos al: AAAA-MM-DD`) -> `swing review`, que
+  lo incluye en el Veredicto. Un analisis de otra fecha no se incluye como vigente.
+- **Splits:** el ledger v11 guarda ultimo precio y valor por ticker; si el precio cambia por una
+  razon estandar (2:1, 8:1, 1:4, ...) y el valor de la posicion casi no cambia, se detecta un
+  split y se reescalan ancla, stop y maximo. Un desplome real (el valor tambien cae) no se
+  confunde con un split. El precio de entrada del export debe venir ajustado por XTB.
 - `review` ya no genera ventas por adopcion, "sin stop viable" ni calendario de tope de
   tema o factor. Solo vende por stop duro tocado y por peso sobre 12%.
 - Las ventas por salida de tramo A (`TP_HIT` a +1R) y el trailing v10 siguen vigentes

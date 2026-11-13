@@ -593,6 +593,8 @@ class ReviewReport:
     """Panel de cumplimiento P1-P16 del stats (resumen y filas por posicion)."""
     feasibility: Mapping[str, object] = field(default_factory=dict)
     """Paso 0b del stats: escenarios y calendario semanal de reduccion."""
+    analyst_notes: str = ""
+    """Analisis del validador (Claude Code), escrito antes del review; vacio = sin analisis."""
     maps: Mapping[str, object] = field(default_factory=dict)
     """Mapas editables de factor y tema del stats."""
     data_status: Mapping[str, object] = field(default_factory=dict)
@@ -1255,6 +1257,10 @@ def _section_veredicto(report: ReviewReport) -> list[str]:
     narrative = report.narrative
     if narrative is not None and narrative.veredicto:
         lines.append(narrative.veredicto)
+    elif report.analyst_notes:
+        lines.append("### Analisis del validador (Claude Code)")
+        lines.append("")
+        lines.append(report.analyst_notes.strip())
     else:
         lines.append("Sin narrativa de la IA en esta corrida; resumen determinista del motor.")
     lines.append("")

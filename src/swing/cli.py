@@ -368,6 +368,34 @@ class _Market:
 
 
 
+def _analyst_notes(path: Path, today: dt.date) -> str:
+    """Analisis del validador para incluir en el review; ``""`` si no hay o esta desactualizado.
+
+    La primera linea no vacia debe ser ``Datos al: AAAA-MM-DD`` (el ultimo cierre que analizo).
+    Si la fecha no coincide con la del review, no se incluye como vigente: se avisa en el informe.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    lines = text.strip().splitlines()
+    head = lines[0].strip() if lines else ""
+    prefix = "Datos al:"
+    if not head.startswith(prefix):
+        typer.secho(f"  aviso: {path.name} no empieza con 'Datos al: AAAA-MM-DD'; no se incluye", fg=typer.colors.YELLOW)
+        return ""
+    try:
+        analysed = dt.date.fromisoformat(head[len(prefix) :].strip())
+    except ValueError:
+        typer.secho(f"  aviso: fecha invalida en {path.name}; no se incluye", fg=typer.colors.YELLOW)
+        return ""
+    if analysed != today:
+        typer.secho(f"  aviso: el analisis es de {analysed} y los datos de {today}; no se incluye", fg=typer.colors.YELLOW)
+        return f"_Analisis del validador no incluido: corresponde a datos al {analysed} y este review es al {today}._"
+    body = "\n".join(lines[1:]).strip()
+    return f"_Datos analizados al {analysed}._\n\n{body}" if body else ""
+
+
 def _v11_stops(stats_report: StatsReport) -> dict[str, float]:
     """Stop duro v11 por ticker (ledger, solo sube); vacio si v11 no esta activo."""
     v11 = stats_report.compliance.get("v11")
@@ -538,6 +566,13 @@ def review(
             help="P11: 'orden' si el Stop real sigue vigente con el mercado cerrado; 'alerta' si es alerta de precio. Vacio conserva el ledger (alerta por defecto).",
         ),
     ] = "",
+    analisis: Annotated[
+        Path | None,
+        typer.Option(
+            "--analisis",
+            help="Analisis del validador (Claude Code) que se incluye en el veredicto. Por defecto state/analisis_cierre.md; solo se usa si su primera linea es 'Datos al: AAAA-MM-DD' y coincide con el ultimo cierre.",
+        ),
+    ] = None,
 ) -> None:
     """Funcion 1: genera ``stats`` y luego recomienda sobre tus posiciones.
 
@@ -819,6 +854,10 @@ def review(
             narrative = _portfolio_narrative(client, review_narrative_facts(report), market.today)
             if narrative is not None:
                 report = replace(report, narrative=narrative)
+        if formato == "informe":
+            notes = _analyst_notes(analisis or _ledger_path("analisis_cierre.md"), market.today)
+            if notes:
+                report = replace(report, analyst_notes=notes)
         informe = render_action_table(report) if formato == "acciones" else render_review_report(report)
         if registry is not None and report.records:
             _append_records(registry, report.records)

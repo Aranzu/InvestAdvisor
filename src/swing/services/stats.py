@@ -228,6 +228,7 @@ def collect_stats(
                     "entry": row.entry,
                     "atr_pct": row.atr_pct,
                     "weight_equity_pct": row.weight_equity_pct,
+                    "value_clp": row.value_clp,
                 }
                 for row in compliance_rows
             ],
