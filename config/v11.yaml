@@ -26,9 +26,16 @@ alarm_loss_pct: 20
 alarm_review_sessions: 5
 # Break-even: el stop sube al ancla al llegar a +N R.
 breakeven_r: 1.5
+# Trailing Chandelier: maximo de 20 ruedas - N x ATR14, solo desde +N R.
+trailing_atr_mult: 3
+trailing_start_r: 1.5
+# R11: sesiones de espera antes de volver a comprar un ticker que salio por stop duro.
+reentry_cooldown_sessions: 10
 # Tope escalonado del factor IA (bloquea compras; no obliga a vender).
 factor_name: ia_ampliada
 factor_schedule:
   - {since: 2026-11-16, max_pct: 49}
   - {since: 2027-02-01, max_pct: 44}
   - {since: 2027-05-01, max_pct: 40}
+# Ventana (sesiones) de la correlacion media por pares y la beta de la cartera.
+correlation_sessions: 60

@@ -24,7 +24,7 @@ def _pos(ticker: str, price: float, entry: float, atr: float = 5.0, weight: floa
     return {"ticker": ticker, "price": price, "entry": entry, "atr_pct": atr, "weight_equity_pct": weight}
 
 
-def _run(cfg: V11Config, positions, ledger=None, today=TODAY, cash=0.0, dd=-2.0, factor=("AAA",)):
+def _run(cfg: V11Config, positions, ledger=None, today=TODAY, cash=0.0, dd=-2.0, factor=("AAA",), closed=None):
     return v11.evaluate(
         positions,
         cfg=cfg,
@@ -33,6 +33,7 @@ def _run(cfg: V11Config, positions, ledger=None, today=TODAY, cash=0.0, dd=-2.0,
         factor_tickers=factor,
         cash_pct=cash,
         drawdown_pct=dd,
+        closed=closed,
     )
 
 
@@ -151,28 +152,6 @@ def test_config_rechaza_escalones_desordenados() -> None:
         V11Config.model_validate(data)
 
 
-def test_unificacion_aplica_v11_sobre_v10() -> None:
-    from swing.adapters.config_loader import load_compliance, load_factors, load_strategy
-
-    strategy = load_strategy()
-    compliance = load_compliance()
-    factors = load_factors()
-    cap = v11.factor_cap(dt.date.today(), load_v11())  # type: ignore[arg-type]
-    assert strategy.risk.risk_per_trade_pct == 2
-    assert strategy.risk.max_open_trades == 15
-    assert strategy.risk.max_theme_pct == 25
-    assert strategy.risk.clusters is not None
-    assert strategy.risk.clusters.ia_ampliada.max_pct == cap
-    assert "GOOGL" not in strategy.risk.clusters.ia_ampliada.tickers
-    assert strategy.legacy.max_loss_from_cost_pct == 30
-    assert compliance.risk_per_open_pct == 2
-    assert compliance.max_risk_position_pct == 100  # en abiertas solo avisa
-    assert compliance.max_open_risk_pct == 12
-    assert compliance.min_cash_pct == 0
-    assert compliance.max_factor_pct == cap
-    assert factors.factors["ia_ampliada"].max_pct == cap
-
-
 def test_un_ticker_sin_precio_conserva_su_ancla(cfg: V11Config) -> None:
     first = _run(cfg, [_pos("AAA", 100.0, 100.0), _pos("BBB", 50.0, 50.0)])
     # BBB sin precio hoy (fallo de descarga): no se pierde su stop; CCC no existe y no aparece.
@@ -227,3 +206,61 @@ def test_split_inverso_y_sin_datos_previos() -> None:
     assert v11.detect_split(10.0, 40.0, 1_000.0, 1_020.0) == pytest.approx(0.25)  # 1:4
     assert v11.detect_split(None, 10.0, 1_000.0, 1_000.0) is None
     assert v11.detect_split(80.0, 10.0, None, 1_000.0) is None
+
+
+def test_trailing_chandelier_solo_desde_1_5r_y_sube_el_stop(cfg: V11Config) -> None:
+    first = _run(cfg, [_pos("AAA", 100.0, 100.0, atr=5.0)])  # stop inicial 85, R = 15
+    # Antes de +1,5R (precio 110) el trailing no aplica aunque el nivel este bajo el precio.
+    early = _run(cfg, [{**_pos("AAA", 110.0, 100.0, atr=5.0), "high_20": 112.0, "atr": 4.0}], ledger=first["ledger"])
+    assert early["positions"][0]["trailing_stop"] is None
+    # Con +2R (130): maximo 135 - 3 x 4 = 123, sobre el break-even (100).
+    up = _run(cfg, [{**_pos("AAA", 130.0, 100.0, atr=5.0), "high_20": 135.0, "atr": 4.0}], ledger=first["ledger"])
+    row = up["positions"][0]
+    assert row["trailing_stop"] == pytest.approx(123.0)
+    assert row["hard_stop"] == pytest.approx(123.0)
+    assert row["stop_source"] == "trailing"
+
+
+def test_un_trailing_sobre_el_precio_no_se_usa(cfg: V11Config) -> None:
+    first = _run(cfg, [_pos("AAA", 100.0, 100.0, atr=5.0)])
+    out = _run(cfg, [{**_pos("AAA", 130.0, 100.0, atr=5.0), "high_20": 150.0, "atr": 1.0}], ledger=first["ledger"])
+    # 150 - 3 = 147 > 130: no es colocable; queda el break-even.
+    assert out["positions"][0]["trailing_stop"] is None
+    assert out["positions"][0]["stop_source"] == "break-even"
+
+
+def test_promedio_a_la_baja_se_marca_como_alerta_r9(cfg: V11Config) -> None:
+    item = {
+        **_pos("AAA", 100.0, 100.0),
+        "averaged_down": "si",
+        "avg_down_lot_date": "2026-11-12",
+        "avg_down_lot_price": 90.0,
+    }
+    out = _run(cfg, [item])
+    assert v11.STATUS_AVG_DOWN in out["positions"][0]["flags"]
+    assert out["summary"]["avg_down"] == ["AAA (2026-11-12 a 90.0)"]
+
+
+def test_salida_por_stop_registra_la_espera_de_reentrada(cfg: V11Config) -> None:
+    first = _run(cfg, [_pos("AAA", 100.0, 100.0, atr=5.0)])  # stop 85
+    # Cierra bajo el stop (84) y en la corrida siguiente la posicion ya no esta.
+    touched = _run(cfg, [_pos("AAA", 84.0, 100.0, atr=5.0)], ledger=first["ledger"])
+    gone = _run(cfg, [], ledger=touched["ledger"], closed=touched["closed"], today=TODAY + dt.timedelta(days=1))
+    assert gone["closed"]["AAA"]["reason"] == "stop"
+    assert gone["summary"]["reentry_wait"] == ["AAA (faltan 10 sesiones)"]
+    # Pasadas 10 sesiones ya puede volver.
+    later = v11.reentry_blocked(gone["closed"], TODAY + dt.timedelta(days=30), cfg)
+    assert later == {}
+
+
+def test_una_venta_que_no_fue_por_stop_no_bloquea_la_reentrada(cfg: V11Config) -> None:
+    first = _run(cfg, [_pos("AAA", 100.0, 100.0, atr=5.0)])
+    gone = _run(cfg, [], ledger=first["ledger"], today=TODAY + dt.timedelta(days=1))
+    assert gone["closed"]["AAA"]["reason"] == "salida"
+    assert gone["summary"]["reentry_wait"] == []
+
+
+def test_si_la_posicion_vuelve_se_borra_su_salida(cfg: V11Config) -> None:
+    closed = {"AAA": {"date": "2026-11-10", "reason": "stop", "last_price": 80.0}}
+    out = _run(cfg, [_pos("AAA", 100.0, 100.0)], closed=closed)
+    assert "AAA" not in out["closed"]

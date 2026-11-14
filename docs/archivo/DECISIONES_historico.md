@@ -1,3 +1,5 @@
+> **Archivo historico.** Registra las decisiones de las versiones anteriores (v3 a v10), incluida la estrategia swing por retroceso y el prompt rigido v10. **La unica estrategia vigente es la v11** (`docs/ESTRATEGIA_v11.md`); nada de este documento rige.
+
 # Decisiones tomadas sobre el spec v3.1
 
 Cada punto resuelve una ambiguedad o un defecto del spec. Son **desviaciones

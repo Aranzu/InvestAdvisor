@@ -25,6 +25,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from swing.adapters.parallel import parallel_map
 from swing.core.fundamentals import Fundamentals
 from swing.core.piotroski import AnnualInputs, f_score
 
@@ -39,7 +40,7 @@ SUMMARY_CHARS = 600
 
 #: Version del formato cacheado. Se sube cuando cambia la normalizacion de un
 #: campo, para que lo guardado con la regla vieja no se lea como vigente.
-CACHE_SCHEMA = 5
+CACHE_SCHEMA = 6
 
 
 def yfinance_info(symbol: str) -> Mapping[str, object] | None:
@@ -231,9 +232,7 @@ def _merge_annual(ticker: object, merged: dict[str, object]) -> None:
     fecha, la senal queda sin calcular en vez de comparar ejercicios distintos.
     """
     frames = {name: _frame(ticker, name) for name in ("financials", "balance_sheet", "cashflow")}
-    series = {
-        key: _dated_series(frames[frame_name], aliases) for key, (frame_name, aliases) in _ANNUAL_ROWS.items()
-    }
+    series = {key: _dated_series(frames[frame_name], aliases) for key, (frame_name, aliases) in _ANNUAL_ROWS.items()}
     dates = sorted(set(series["revenue"]) | set(series["net_income"]))
     if len(dates) < 2:
         return
@@ -309,9 +308,7 @@ def _merge_quarterly(ticker: object, merged: dict[str, object]) -> None:
         growth_prior = _growth_yoy(revenue, revenue_dates[-2])
         if growth_prior is not None:
             merged["_revenue_growth_prior_q"] = growth_prior
-    quarter_growth = [
-        growth for day in revenue_dates[-4:] if (growth := _growth_yoy(revenue, day)) is not None
-    ]
+    quarter_growth = [growth for day in revenue_dates[-4:] if (growth := _growth_yoy(revenue, day)) is not None]
     if quarter_growth:
         merged["_revenue_growth_quarters"] = tuple(quarter_growth)
 
@@ -565,11 +562,33 @@ def _merge_earnings(ticker: object, merged: dict[str, object]) -> None:
             merged["_earnings_avg_move"] = average
 
 
-def _merge_primary_document(ticker: object, merged: dict[str, object]) -> None:
-    """Enlace al documento primario del ultimo reporte (8-K/6-K/10-Q/10-K).
+#: Ventana (dias) para ligar un documento al reporte de resultados: un 8-K/6-K sale el dia del
+#: reporte o poco despues; el 10-Q/10-K, hasta ~2 meses despues.
+_FILING_WINDOW_DAYS = {"8-K": (1, 5), "6-K": (1, 5), "10-Q": (1, 75), "10-K": (1, 75)}
 
-    ``Ticker.sec_filings`` es una lista de dicts, mas nueva primero. Se prefiere el
-    exhibit de resultados (EX-99.1/EX-99.2) de un 8-K; si no hay, el 10-Q/10-K.
+
+def _filing_day(filing: Mapping[str, object]) -> dt.date | None:
+    value = filing.get("date")
+    if isinstance(value, dt.datetime):
+        return value.date()
+    if isinstance(value, dt.date):
+        return value
+    try:
+        return dt.date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def _merge_primary_document(ticker: object, merged: dict[str, object]) -> None:
+    """Enlace al documento primario del ultimo reporte de **resultados** (8-K/6-K/10-Q/10-K).
+
+    ``Ticker.sec_filings`` es una lista de dicts, mas nueva primero. Antes se tomaba el primer
+    8-K con exhibit, que a veces era otro evento (la salida de una directora, un cambio de CEO)
+    y no los resultados. Ahora el documento debe presentarse junto a la fecha del ultimo
+    reporte de resultados (``_last_report_date``): un 8-K/6-K desde el dia antes hasta 5 dias
+    despues, o un 10-Q/10-K hasta 75 dias despues; entre varios, gana el 8-K/6-K mas cercano
+    a esa fecha. Sin coincidencia **no se enlaza nada** (mejor sin enlace que uno equivocado);
+    sin fecha de reporte conocida se conserva el criterio anterior (el mas reciente).
     """
     try:
         filings = ticker.sec_filings  # type: ignore[attr-defined]
@@ -577,6 +596,15 @@ def _merge_primary_document(ticker: object, merged: dict[str, object]) -> None:
         return
     if not isinstance(filings, list):
         return
+    report_day: dt.date | None = None
+    raw_report = merged.get("_last_report_date")
+    if isinstance(raw_report, str) and raw_report:
+        try:
+            report_day = dt.date.fromisoformat(raw_report[:10])
+        except ValueError:
+            report_day = None
+
+    matches: list[tuple[int, int, str, str, dt.date | None]] = []
     for filing in filings:
         if not isinstance(filing, dict):
             continue
@@ -592,10 +620,25 @@ def _merge_primary_document(ticker: object, merged: dict[str, object]) -> None:
                     break
         if not isinstance(url, str) or not url:
             continue
-        merged["_last_report_url"] = url
-        merged["_last_report_type"] = form
-        merged.setdefault("_last_report_date", str(filing.get("date") or ""))
+        day = _filing_day(filing)
+        if report_day is None:
+            merged["_last_report_url"] = url
+            merged["_last_report_type"] = form
+            merged.setdefault("_last_report_date", day.isoformat() if day else "")
+            return
+        if day is None:
+            continue
+        before, after = _FILING_WINDOW_DAYS.get(form, (0, 0))
+        delta = (day - report_day).days
+        if -before <= delta <= after:
+            # 8-K/6-K antes que 10-Q/10-K (rank 0), y mas cerca de la fecha primero.
+            rank = 0 if form in {"8-K", "6-K"} else 1
+            matches.append((rank, abs(delta), url, form, day))
+    if not matches:
         return
+    _, _, url, form, _ = min(matches, key=lambda item: (item[0], item[1]))
+    merged["_last_report_url"] = url
+    merged["_last_report_type"] = form
 
 
 def _as_datetime(value: object) -> dt.datetime | None:
@@ -1247,10 +1290,9 @@ class YahooFundamentalsProvider:
 
     def get_many(self, tickers: Sequence[str], *, today: dt.date | None = None) -> dict[str, Fundamentals]:
         """Fundamentales de varios tickers, en el orden pedido y sin duplicar."""
-        out: dict[str, Fundamentals] = {}
-        for ticker in dict.fromkeys(tickers):
-            out[ticker] = self.get(ticker, today=today)
-        return out
+        unique = list(dict.fromkeys(tickers))
+        results = parallel_map(lambda ticker: self.get(ticker, today=today), unique)
+        return dict(zip(unique, results, strict=True))
 
 
 #: Yahoo usa guion donde el ticker usa punto (mismo mapeo que ``data_yahoo``).

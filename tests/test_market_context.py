@@ -141,12 +141,8 @@ def test_soxx_sospechoso_y_escenario_con_dato_valido() -> None:
         MarketInstrument(symbol="SPY", label="SPY", vs_sma200_pct=-2.0),
         MarketInstrument(symbol="^TNX", label="10Y", vs_sma200_pct=12.0),
         MarketInstrument(symbol="DX-Y.NYB", label="DXY", vs_sma200_pct=1.0),
-        MarketInstrument(
-            symbol="QQQ", label="QQQ", price=136.5, chg_1m_pct=-75.8, sma200=476.0
-        ),
-        MarketInstrument(
-            symbol="SOXX", label="Semis (SOXX)", price=200.0, chg_1m_pct=-70.0, sma200=500.0
-        ),
+        MarketInstrument(symbol="QQQ", label="QQQ", price=136.5, chg_1m_pct=-75.8, sma200=476.0),
+        MarketInstrument(symbol="SOXX", label="Semis (SOXX)", price=200.0, chg_1m_pct=-70.0, sma200=500.0),
     )
     result = _regime(instruments)
     assert "Semis (SOXX)" in result.suspicious

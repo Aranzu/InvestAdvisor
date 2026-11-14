@@ -134,3 +134,17 @@ def test_un_ticker_con_barra_vertical_no_escapa_del_directorio(cache: BarsCache)
 def test_un_symbol_vacio_no_produce_archivo(cache: BarsCache) -> None:
     with pytest.raises(CacheError, match="symbol invalido"):
         cache.path_for("  ")
+
+
+def test_un_start_en_fin_de_semana_no_rehace_la_descarga(cache: BarsCache) -> None:
+    # start = sabado 31-oct: no hubo sesion hasta el lunes, asi que no falta nada al inicio.
+    cache.write("AMD", serie(LUNES, MARTES, MIERCOLES))
+    sabado = LUNES - dt.timedelta(days=2)
+    assert cache.missing_range(cache.read("AMD"), sabado, MIERCOLES) is None
+    # Con la cola vieja, solo se pide lo nuevo (no el rango entero).
+    assert cache.missing_range(cache.read("AMD"), sabado, JUEVES) == (JUEVES, JUEVES)
+
+
+def test_un_start_en_dia_habil_con_hueco_si_rehace(cache: BarsCache) -> None:
+    cache.write("AMD", serie(MARTES, MIERCOLES))
+    assert cache.missing_range(cache.read("AMD"), LUNES, MIERCOLES) == (LUNES, MIERCOLES)

@@ -1,4 +1,4 @@
-"""Curva de patrimonio ajustada por aportes (P9 del prompt v9).
+"""Curva de patrimonio ajustada por aportes (modo defensivo de v11).
 
 Modulo **puro**: recibe las operaciones de caja, los lotes abiertos y cerrados y
 las series de precios ya resueltas. Reconstruye el valor de la cuenta dia a dia y
@@ -17,9 +17,8 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from swing.core.compliance import mode_from_drawdown
 from swing.core.market import PriceSeries
-from swing.core.models import ComplianceConfig
+from swing.core.models import V11Config
 from swing.core.report import CashOp, ClosedRow, OpenLot
 
 #: Tipos de ``Cash Operations`` que son aportes/retiros externos, no operaciones.
@@ -52,7 +51,7 @@ def build_curve(
     fx_by_date: Mapping[dt.date, float] | None,
     fallback_fx: float,
     today: dt.date,
-    cfg: ComplianceConfig,
+    cfg: V11Config,
 ) -> EquityCurve | None:
     """Reconstruye la curva; ``None`` si no hay aportes ni historia suficiente."""
     events = _cash_by_date(cash_ops)
@@ -129,7 +128,7 @@ def build_curve(
         current_unit_value=unit_value,
         drawdown_pct=drawdown,
         days_since_peak=(today - peak_date).days,
-        mode=mode_from_drawdown(drawdown, cfg),
+        mode="defensivo" if drawdown is not None and abs(drawdown) >= cfg.defensive_drawdown_pct else "normal",
         points=points,
         max_equity_clp=max_equity,
         max_equity_date=max_equity_date,
@@ -157,7 +156,9 @@ def _flow_by_date(ops: Sequence[CashOp]) -> dict[dt.date, float]:
     return out
 
 
-def _holdings(*, closed: Sequence[ClosedRow], lots: Sequence[OpenLot]) -> dict[str, list[tuple[dt.date, dt.date | None, float]]]:
+def _holdings(
+    *, closed: Sequence[ClosedRow], lots: Sequence[OpenLot]
+) -> dict[str, list[tuple[dt.date, dt.date | None, float]]]:
     out: dict[str, list[tuple[dt.date, dt.date | None, float]]] = {}
     for row in closed:
         out.setdefault(row.ticker, []).append((row.open_date, row.close_date, row.volume))

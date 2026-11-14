@@ -26,10 +26,8 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from swing.core.briefing import Briefing, PositionBrief
 from swing.core.commodities import Commodity
 from swing.core.market_context import MarketInstrument, MarketRegime
-from swing.core.verdict import Levels
 
 #: Como se formatea un campo. Ver ``_format``. ``qty`` = cantidad con 4 decimales
 #: (acciones fraccionarias); ``int`` = conteo sin decimales (volumen).
@@ -42,6 +40,9 @@ STATS_SCHEMA = 11
 #: Vive aca porque el render la cita y ``services`` la usa para filtrar: una sola
 #: fuente para el numero y el texto.
 INSIDER_WINDOW_DAYS = 90
+
+#: Margen operativo Y/Y (pb) desde el cual se avisa que esta cerca del umbral V1 de -300 pb.
+MARGIN_NEAR_BPS = -250.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -323,28 +324,22 @@ class StatsReport:
     """Contexto de mercado determinista (indices, VIX, dolar/CLP, 10Y, DXY)."""
 
     regime: MarketRegime | None = None
-    """Resumen del regimen de mercado del Paso 1 del prompt v6."""
+    """Resumen del regimen de mercado (contexto informativo)."""
 
     panel: Mapping[str, object] = field(default_factory=dict)
     """Resumen de cartera derivado (patrimonio, caja %, pesos por tema, concentracion)."""
 
     compliance: Mapping[str, object] = field(default_factory=dict)
-    """Panel de cumplimiento v9: resumen P1-P16 y una fila por posicion."""
+    """Estrategia v11: ``v11`` (panel por posicion y resumen) y ``risk`` (curva, correlacion, beta)."""
 
     maps: Mapping[str, object] = field(default_factory=dict)
     """Mapas editables: factor IA por ticker, tema por ticker y agregado sectorial."""
-
-    feasibility: Mapping[str, object] = field(default_factory=dict)
-    """Prueba de factibilidad del Paso 0b y calendario semanal de reduccion."""
 
     data_status: Mapping[str, object] = field(default_factory=dict)
     """Estado de los datos: cierre confirmado, siguiente sesion, reintentos y huecos."""
 
     closed_history: Mapping[str, object] = field(default_factory=dict)
     """Historial cerrado y comparacion con la cartera abierta (revision mensual)."""
-
-    briefing: Briefing | None = None
-    """Bloque determinista de la revision manual (banderas, stops, alertas). ``None`` si no hay politica."""
 
     generated_at: dt.datetime = field(default_factory=lambda: dt.datetime.now(dt.UTC).replace(tzinfo=None))
     """Momento de generación del informe (UTC). Útil para saber si los datos son de cierre."""
@@ -380,10 +375,8 @@ class StatsReport:
             "panel": dict(self.panel),
             "compliance": dict(self.compliance),
             "maps": dict(self.maps),
-            "feasibility": dict(self.feasibility),
             "data_status": dict(self.data_status),
             "closed_history": dict(self.closed_history),
-            "briefing": _briefing_to_dict(self.briefing),
             "rows": [_position_to_dict(row) for row in self.rows],
             "limitations": list(self.limitations),
             "notes": list(self.notes),
@@ -428,10 +421,8 @@ class StatsReport:
             panel=_mapping(data.get("panel")),
             compliance=_mapping(data.get("compliance")),
             maps=_mapping(data.get("maps")),
-            feasibility=_mapping(data.get("feasibility")),
             data_status=_mapping(data.get("data_status")),
             closed_history=_mapping(data.get("closed_history")),
-            briefing=_briefing_from_dict(data.get("briefing")),
         )
 
 
@@ -568,155 +559,6 @@ def _regime_from_dict(data: object) -> MarketRegime | None:
         alt_level=_text(data.get("alt_level")),
         alt_bucket=_text(data.get("alt_bucket")),
         alt_mode=_text(data.get("alt_mode")),
-    )
-
-
-def _briefing_to_dict(briefing: Briefing | None) -> dict[str, object] | None:
-    if briefing is None:
-        return None
-    return {
-        "positions": [_brief_to_dict(item) for item in briefing.positions],
-        "alerts": list(briefing.alerts),
-        "position_max_pct": briefing.position_max_pct,
-        "theme_max_pct": briefing.theme_max_pct,
-        "cash_pct": briefing.cash_pct,
-        "cash_min_pct": briefing.cash_min_pct,
-        "cash_max_pct": briefing.cash_max_pct,
-        "semis_pct": briefing.semis_pct,
-        "semis_max_pct": briefing.semis_max_pct,
-        "ia_pct": briefing.ia_pct,
-        "ia_max_pct": briefing.ia_max_pct,
-        "liquidity_tp_pct": briefing.liquidity_tp_pct,
-        "liquidity_cash_clp": briefing.liquidity_cash_clp,
-        "liquidity_near_tp_pct": briefing.liquidity_near_tp_pct,
-    }
-
-
-def _brief_to_dict(brief: PositionBrief) -> dict[str, object]:
-    return {
-        "ticker": brief.ticker,
-        "flags": list(brief.flags),
-        "flags_technical": list(brief.flags_technical),
-        "flags_fundamental": list(brief.flags_fundamental),
-        "flags_context": list(brief.flags_context),
-        "stop": brief.stop,
-        "stop_dist_pct": brief.stop_dist_pct,
-        "stop_rule": brief.stop_rule,
-        "risk_pct": brief.risk_pct,
-        "take_profit": brief.take_profit,
-        "tp_label": brief.tp_label,
-        "tp_distance_pct": brief.tp_distance_pct,
-        "tp_rr": brief.tp_rr,
-        "tp_note": brief.tp_note,
-        "sl_type": brief.sl_type,
-        "alarm_1": brief.alarm_1,
-        "alarm_1_dist_pct": brief.alarm_1_dist_pct,
-        "alarm_1_entry_dist_pct": brief.alarm_1_entry_dist_pct,
-        "alarm_1_rule": brief.alarm_1_rule,
-        "alarm_2": brief.alarm_2,
-        "alarm_2_dist_pct": brief.alarm_2_dist_pct,
-        "alarm_2_entry_dist_pct": brief.alarm_2_entry_dist_pct,
-        "risk_theoretical_pct": brief.risk_theoretical_pct,
-        "sessions_open": brief.sessions_open,
-        "levels": _levels_to_dict(brief.levels),
-    }
-
-
-def _levels_to_dict(levels: Levels | None) -> dict[str, object] | None:
-    if levels is None:
-        return None
-    return {
-        "review": levels.review,
-        "review_perforated": levels.review_perforated,
-        "review_distance_pct": levels.review_distance_pct,
-        "alarm": levels.alarm,
-        "alarm_distance_pct": levels.alarm_distance_pct,
-        "alarm_rule": levels.alarm_rule,
-        "risk_pct": levels.risk_pct,
-        "tactical_zone": levels.tactical_zone,
-        "tactical_rr": levels.tactical_rr,
-        "objective": levels.objective,
-        "objective_state": levels.objective_state,
-        "objective_valid": levels.objective_valid,
-        "catastrophe_floor": levels.catastrophe_floor,
-        "catastrophe_distance_pct": levels.catastrophe_distance_pct,
-        "catastrophe_entry_distance_pct": levels.catastrophe_entry_distance_pct,
-        "stop_raise_due": levels.stop_raise_due,
-    }
-
-
-def _levels_from_dict(data: object) -> Levels | None:
-    if not isinstance(data, Mapping):
-        return None
-    return Levels(
-        review=_number(data.get("review")),
-        review_perforated=bool(data.get("review_perforated")),
-        review_distance_pct=_number(data.get("review_distance_pct")),
-        alarm=_number(data.get("alarm")),
-        alarm_distance_pct=_number(data.get("alarm_distance_pct")),
-        alarm_rule=_text(data.get("alarm_rule")),
-        risk_pct=_number(data.get("risk_pct")),
-        tactical_zone=_number(data.get("tactical_zone")),
-        tactical_rr=_number(data.get("tactical_rr")),
-        objective=_number(data.get("objective")),
-        objective_state=_text(data.get("objective_state")) or "sin objetivo",
-        objective_valid=bool(data.get("objective_valid")),
-        catastrophe_floor=_number(data.get("catastrophe_floor")),
-        catastrophe_distance_pct=_number(data.get("catastrophe_distance_pct")),
-        catastrophe_entry_distance_pct=_number(data.get("catastrophe_entry_distance_pct")),
-        stop_raise_due=bool(data.get("stop_raise_due")),
-    )
-
-
-def _brief_from_dict(data: object) -> PositionBrief:
-    values = _mapping(data)
-    return PositionBrief(
-        ticker=_text(values.get("ticker")),
-        flags=tuple(_text(item) for item in _list(values.get("flags"))),
-        flags_technical=tuple(_text(item) for item in _list(values.get("flags_technical"))),
-        flags_fundamental=tuple(_text(item) for item in _list(values.get("flags_fundamental"))),
-        flags_context=tuple(_text(item) for item in _list(values.get("flags_context"))),
-        stop=_number(values.get("stop")),
-        stop_dist_pct=_number(values.get("stop_dist_pct")),
-        stop_rule=_text(values.get("stop_rule")),
-        risk_pct=_number(values.get("risk_pct")),
-        take_profit=_number(values.get("take_profit")),
-        tp_label=_text(values.get("tp_label")),
-        tp_distance_pct=_number(values.get("tp_distance_pct")),
-        tp_rr=_number(values.get("tp_rr")),
-        tp_note=_text(values.get("tp_note")),
-        sl_type=_text(values.get("sl_type")) or "A",
-        alarm_1=_number(values.get("alarm_1")),
-        alarm_1_dist_pct=_number(values.get("alarm_1_dist_pct")),
-        alarm_1_entry_dist_pct=_number(values.get("alarm_1_entry_dist_pct")),
-        alarm_1_rule=_text(values.get("alarm_1_rule")),
-        alarm_2=_number(values.get("alarm_2")),
-        alarm_2_dist_pct=_number(values.get("alarm_2_dist_pct")),
-        alarm_2_entry_dist_pct=_number(values.get("alarm_2_entry_dist_pct")),
-        risk_theoretical_pct=_number(values.get("risk_theoretical_pct")),
-        sessions_open=_number(values.get("sessions_open")),
-        levels=_levels_from_dict(values.get("levels")),
-    )
-
-
-def _briefing_from_dict(data: object) -> Briefing | None:
-    if not isinstance(data, Mapping):
-        return None
-    return Briefing(
-        positions=tuple(_brief_from_dict(item) for item in _list(data.get("positions"))),
-        alerts=tuple(_text(item) for item in _list(data.get("alerts"))),
-        position_max_pct=_number(data.get("position_max_pct")),
-        theme_max_pct=_number(data.get("theme_max_pct")),
-        cash_pct=_number(data.get("cash_pct")),
-        cash_min_pct=_number(data.get("cash_min_pct")),
-        cash_max_pct=_number(data.get("cash_max_pct")),
-        semis_pct=_number(data.get("semis_pct")),
-        semis_max_pct=_number(data.get("semis_max_pct")),
-        ia_pct=_number(data.get("ia_pct")),
-        ia_max_pct=_number(data.get("ia_max_pct")),
-        liquidity_tp_pct=_number(data.get("liquidity_tp_pct")),
-        liquidity_cash_clp=_number(data.get("liquidity_cash_clp")),
-        liquidity_near_tp_pct=_number(data.get("liquidity_near_tp_pct")),
     )
 
 
@@ -904,7 +746,7 @@ def _visible(specs: Sequence[FieldSpec], *, show_context: bool) -> tuple[FieldSp
     return tuple(spec for spec in specs if spec.role != "context")
 
 
-def render_stats(report: StatsReport, *, show_context: bool = False) -> str:
+def render_stats(report: StatsReport, *, show_context: bool = False, include_json: bool = True) -> str:
     """El informe, en Markdown plano: se lee en la terminal y en archivo.
 
     Por defecto se ocultan los campos de rol ``context`` (dividendos, desempeno,
@@ -938,14 +780,13 @@ def render_stats(report: StatsReport, *, show_context: bool = False) -> str:
     if not show_context:
         lines.append(
             "Contexto informativo adicional (dividendos, desempeno, liquidez/propiedad, insiders "
-            "y materias primas) oculto: usa ``--contexto`` para verlo. Mercado, mapas, lots, "
-            "ledger, factibilidad y estado de datos se muestran siempre."
+            "y materias primas) oculto: usa ``--contexto`` para verlo. Mercado, mapas, lotes, "
+            "panel v11 y estado de datos se muestran siempre."
         )
         lines.append("")
-    lines.extend(_required_data_section(report))
     lines.extend(_market_section(report))
     lines.extend(_maps_section(report))
-    lines.extend(_compliance_section(report))
+    lines.extend(_panel_section(report))
 
     if not report.rows:
         lines.append("Sin posiciones abiertas.")
@@ -961,14 +802,12 @@ def render_stats(report: StatsReport, *, show_context: bool = False) -> str:
             if not visible:
                 continue
             lines.extend(_section(title, visible, report.rows, "fields"))
-        lines.extend(_ledger_section(report))
         lines.extend(_earnings_section(report))
         lines.extend(_closed_history_section(report))
         lines.extend(_cash_section(report))
         if show_context:
             lines.extend(_commodities_section(report))
             lines.extend(_insiders_section(report))
-        lines.extend(_feasibility_section(report))
         lines.extend(_data_status_section(report))
         lines.extend(_coverage_section(report))
 
@@ -986,86 +825,12 @@ def render_stats(report: StatsReport, *, show_context: bool = False) -> str:
             lines.append(f"- {limitation}")
         lines.append("")
 
-    lines.extend(_panel_json_section(report))
+    if include_json:
+        lines.extend(_panel_json_section(report))
     return "\n".join(lines) + "\n"
 
 
-def _compliance_section(report: StatsReport) -> list[str]:
-    """Panel de cumplimiento v9: niveles anclados a la entrada y reglas P1-P16."""
-    data = report.compliance
-    if not data:
-        return []
-    summary = _mapping(data.get("summary"))
-    positions = [item for item in _list(data.get("positions")) if isinstance(item, Mapping)]
-    lines = ["## Panel de cumplimiento (base P12 = equity XTB)", ""]
-    if not positions:
-        lines.append("Sin posiciones abiertas.")
-        lines.append("")
-        return lines
-    lines.append(
-        "| Ticker | Peso pat | Peso inv | ATR % | Stop inicial | Stop vigente | Dist. stop precio | "
-        "Dist. stop entrada | R | Riesgo % | Peso max abrir | Entrada nueva CLP | Acciones | TP | "
-        "Tipo heredada | Stop registrado | Stop viable | Estado | Tipo stop P11 | Stop gana | Riesgo teorico % |"
-    )
-    lines.append(
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|---|---|---|---:|"
-    )
-    for item in positions:
-        inherited_type = str(item.get("inherited_type") or "-")
-        inherited_label = "0 (sana)" if inherited_type == "0" else inherited_type
-        lines.append(
-            f"| {item.get('ticker', '')} | {_format('pct', item.get('weight_equity_pct'))} | "
-            f"{_format('pct', item.get('weight_invested_pct'))} | "
-            f"{_format('pct', item.get('atr_pct'))} | {_format('num', item.get('initial_stop'))} | "
-            f"{_format('num', item.get('current_stop'))} | {_format('pct_signed', item.get('stop_dist_price_pct'))} | "
-            f"{_format('pct_signed', item.get('stop_dist_entry_pct'))} | {_format('ratio', item.get('r_multiple'))} | "
-            f"{_format('pct', item.get('risk_pct'))} | {_format('pct', item.get('new_entry_pct'))} | "
-            f"{_format('clp', item.get('new_entry_clp'))} | {_format('qty', item.get('new_entry_shares'))} | "
-            f"{_format('num', item.get('take_profit'))} | {inherited_label} | "
-            f"{'si' if item.get('stop_registered') else 'no'} | "
-            f"{'si' if item.get('stop_viable') else 'no'} | {item.get('status', '')} | "
-            f"{item.get('stop_kind') or 'alerta'} | {item.get('stop_source') or '-'} | "
-            f"{_format('pct', item.get('risk_pct_theoretical'))} |"
-        )
-    lines.append("")
-    dynamic = [
-        item
-        for item in positions
-        if item.get("break_even") is not None or item.get("trailing_stop") is not None
-    ]
-    if dynamic:
-        lines.append("### Stops dinamicos (solo suben)")
-        lines.append("")
-        lines.append(
-            "| Ticker | R | Break-even (+1,5R) | Trailing (min 20 ses - 3 ATR, desde +3R) | "
-            "Stop vigente | Stop P4 | Gana |"
-        )
-        lines.append("|---|---:|---:|---:|---:|---:|---|")
-        for item in dynamic:
-            lines.append(
-                f"| {item.get('ticker')} | {_format('ratio', item.get('r_multiple'))} | "
-                f"{_format('num', item.get('break_even'))} | {_format('num', item.get('trailing_stop'))} | "
-                f"{_format('num', item.get('current_stop'))} | {_format('num', item.get('risk_stop'))} | "
-                f"{item.get('stop_source') or '-'} |"
-            )
-        lines.append("")
-
-    lines.extend(_compliance_summary_lines(summary, positions))
-    lines.extend(_v11_section(_mapping(data.get("v11"))))
-    diffs = [item for item in positions if item.get("stop_xtb_differs") or item.get("tp_xtb_differs")]
-    if diffs:
-        lines.append("- **XTB vs ledger:**")
-        for item in diffs:
-            lines.append(
-                f"  - {item.get('ticker')}: stop XTB {_format('num', item.get('stop_xtb'))} vs ledger "
-                f"{_format('num', item.get('current_stop'))}; TP XTB {_format('num', item.get('tp_xtb'))} vs ledger "
-                f"{_format('num', item.get('take_profit'))}."
-            )
-    lines.append("")
-    return lines
-
-
-def _v11_section(v11: Mapping[str, object]) -> list[str]:
+def v11_panel_lines(v11: Mapping[str, object]) -> list[str]:
     """Panel de la estrategia v11 (``docs/ESTRATEGIA_v11.md``): riesgo de cuenta."""
     if not v11:
         return []
@@ -1079,10 +844,10 @@ def _v11_section(v11: Mapping[str, object]) -> list[str]:
         )
         lines.append("")
     lines.append(
-        "| Ticker | Peso pat | Ret. vs entrada | Ancla | Stop duro | Dist. stop | Riesgo % | "
+        "| Ticker | Peso pat | Ret. vs entrada | Ancla | Stop duro | Gana | Dist. stop | Riesgo % | "
         "Peso max abrir | Alarma (ses.) | Estado |"
     )
-    lines.append("|---|---:|---:|---|---:|---:|---:|---:|---:|---|")
+    lines.append("|---|---:|---:|---|---:|---|---:|---:|---:|---:|---|")
     for item in rows:
         sessions = item.get("alarm_sessions")
         alarm = "-" if sessions is None else f"{sessions}" + (" (vencida)" if item.get("alarm_overdue") else "")
@@ -1090,7 +855,8 @@ def _v11_section(v11: Mapping[str, object]) -> list[str]:
         lines.append(
             f"| {item.get('ticker')} | {_format('pct', item.get('weight_equity_pct'))} | "
             f"{_format('pct_signed', item.get('ret_entry_pct'))} | {anchor} | "
-            f"{_format('num', item.get('hard_stop'))} | {_format('pct_signed', item.get('stop_dist_pct'))} | "
+            f"{_format('num', item.get('hard_stop'))} | {item.get('stop_source') or '-'} | "
+            f"{_format('pct_signed', item.get('stop_dist_pct'))} | "
             f"{_format('pct', item.get('risk_pct'))} | {_format('pct', item.get('max_open_weight_pct'))} | "
             f"{alarm} | {item.get('status', '')} |"
         )
@@ -1116,6 +882,13 @@ def _v11_section(v11: Mapping[str, object]) -> list[str]:
         names = [str(x) for x in _list(summary.get(key))]
         if names:
             lines.append(f"- {label}: {', '.join(names)}.")
+    for label, key in (
+        ("Promedio a la baja (R9: exige re-evaluar la tesis)", "avg_down"),
+        ("En espera de re-entrada tras un stop (R11)", "reentry_wait"),
+    ):
+        names = [str(x) for x in _list(summary.get(key))]
+        if names:
+            lines.append(f"- {label}: {', '.join(names)}.")
     splits = [str(x) for x in _list(summary.get("splits"))]
     if splits:
         lines.append(
@@ -1131,117 +904,41 @@ def _v11_section(v11: Mapping[str, object]) -> list[str]:
     return lines
 
 
-def _compliance_summary_lines(
-    summary: Mapping[str, object],
-    positions: Sequence[Mapping[str, object]] = (),
-) -> list[str]:
-    lines: list[str] = []
-    lines.append(
-        f"- Riesgo abierto total: {_format('pct', summary.get('open_risk_pct'))} "
-        f"(P5 {_format('pct', summary.get('max_open_risk_pct'))})."
-    )
-    lines.append(
-        f"- Caja: {_format('pct', summary.get('cash_pct'))} "
-        f"(P7 minimo {_format('pct', summary.get('min_cash_pct'))}; banda hasta "
-        f"{_format('pct', summary.get('cash_band_max_pct'))})."
-    )
-    overweight = _list(summary.get("overweight"))
-    if overweight:
-        lines.append(
-            f"- P3 (Peso pat > {_format('pct', summary.get('max_weight_hold_pct'))}): "
-            f"{', '.join(str(t) for t in overweight)}; recortar a "
-            f"{_format('pct', summary.get('max_weight_trim_pct'))}."
+def _revision_cell(fields: Mapping[str, object], key: str, suppressed_key: str) -> str:
+    """Revision de EPS; ``supr.`` cuando la base era < 0,25 USD."""
+    if fields.get(suppressed_key) is True:
+        return "supr. (base < 0,25 USD)"
+    return _format("pct_signed", fields.get(key))
+
+
+def _panel_section(report: StatsReport) -> list[str]:
+    """Panel v11 (stop duro, pesos, alarmas) y metricas de riesgo de la cartera."""
+    data = report.compliance
+    if not data:
+        return []
+    lines = list(v11_panel_lines(_mapping(data.get("v11"))))
+    risk = _mapping(data.get("risk"))
+    extras: list[str] = []
+    if risk.get("drawdown_pct") is not None:
+        extras.append(
+            f"- Caida del patrimonio ajustada por aportes: {_format('pct_signed', risk.get('drawdown_pct'))} "
+            f"(modo {risk.get('drawdown_mode') or 'normal'})."
         )
-    overrisk = _list(summary.get("overrisk"))
-    if overrisk:
-        lines.append(
-            f"- P4 (Riesgo > {_format('pct', summary.get('max_risk_position_pct'))}): "
-            f"{', '.join(str(t) for t in overrisk)}."
+    if risk.get("breadth_pct") is not None:
+        extras.append(f"- Amplitud de la cartera: {_format('pct', risk.get('breadth_pct'))} bajo su SMA200.")
+    if risk.get("avg_correlation") is not None:
+        extras.append(
+            f"- Diversificacion: correlacion media por pares {_format('ratio', risk.get('avg_correlation'))}; "
+            f"beta vs SPY {_format('ratio', risk.get('beta_spy'))}, vs QQQ {_format('ratio', risk.get('beta_qqq'))}."
         )
-    factor_pcts = _mapping(summary.get("factor_pcts"))
-    factor_max = _mapping(summary.get("factor_max_pct"))
-    for name, pct in factor_pcts.items():
-        lines.append(f"- Factor {name}: {_format('pct', pct)} (tope {_format('pct', factor_max.get(name))}, base P12).")
-    aggregate = _mapping(summary.get("aggregate_theme_pcts"))
-    for name, pct in aggregate.items():
-        lines.append(f"- Tema agregado {name}: {_format('pct', pct)} (tope {_format('pct', summary.get('max_theme_pct'))}).")
-    if summary.get("biggest_theme"):
-        lines.append(
-            f"- Mayor tema: {summary.get('biggest_theme')} {_format('pct', summary.get('biggest_theme_pct'))} "
-            f"(tope {_format('pct', summary.get('max_theme_pct'))})."
-        )
-    lines.append(
-        f"- Modo vigente: **{summary.get('mode') or 'normal'}** "
-        f"(caida ajustada {_format('pct_signed', summary.get('drawdown_pct'))}; "
-        f"regimen {summary.get('regime_mode') or 'normal'})."
-    )
-    lines.append(f"- Infracciones (stop tocado, P3 o P4): {summary.get('infractions', 0)}.")
-    inherited = _mapping(summary.get("inherited_counts"))
-    if inherited:
-        lines.append(
-            f"- Heredadas: tipo 0 (sana, stop registrado) {_format('int', inherited.get('0'))}, "
-            f"tipo A {_format('int', inherited.get('A'))}, tipo B {_format('int', inherited.get('B'))}."
-        )
-    registered = sum(1 for item in positions if item.get("stop_registered"))
-    if positions:
-        lines.append(f"- Stops registrados: {registered} de {len(positions)} posiciones.")
-    pending = _list(summary.get("decision_pending"))
-    if pending:
-        lines.append(f"- Heredadas A/B sin decision: {', '.join(str(t) for t in pending)}.")
-    if summary.get("breadth_pct") is not None:
-        lines.append(f"- Amplitud de la cartera: {_format('pct', summary.get('breadth_pct'))} bajo su SMA200.")
-    if summary.get("avg_correlation") is not None:
-        lines.append(
-            f"- Diversificacion: correlacion media por pares {_format('ratio', summary.get('avg_correlation'))} "
-            f"(60 sesiones); beta vs SPY {_format('ratio', summary.get('beta_spy'))}, "
-            f"vs QQQ {_format('ratio', summary.get('beta_qqq'))}."
-        )
-    for window, key in ((5, "earnings_5"), (10, "earnings_10"), (15, "earnings_15")):
-        tickers = _list(summary.get(key))
-        if tickers:
-            lines.append(f"- Earnings <= {window} sesiones: {', '.join(str(t) for t in tickers)}.")
-    purchases = summary.get("sessions_to_purchases")
-    liquidation = summary.get("sessions_to_liquidation")
-    if purchases is not None or liquidation is not None:
-        lines.append(
-            f"- Calendario P10: compras hasta {summary.get('purchases_until')} "
-            f"({_format('int', purchases)} sesiones); liquidacion hasta {summary.get('liquidate_until')} "
-            f"({_format('int', liquidation)} sesiones)."
-        )
-    curve = summary.get("equity_curve")
-    if isinstance(curve, Mapping):
-        lines.append(
-            f"- Curva ajustada por aportes (valor cuota base 100): maximo "
-            f"{_format('ratio', curve.get('max_unit_value'))}, actual "
-            f"{_format('ratio', curve.get('current_unit_value'))}, caida "
-            f"{_format('pct_signed', curve.get('drawdown_pct'))}, "
-            f"{_format('int', curve.get('days_since_peak'))} dias desde el maximo."
-        )
-        if curve.get("max_equity_clp") is not None:
-            lines.append(
-                f"- Patrimonio maximo: {_format('clp', curve.get('max_equity_clp'))} "
-                f"el {curve.get('max_equity_date') or '-'}; ajustado por aportes "
-                f"{_format('clp', curve.get('max_equity_adjusted_clp'))} "
-                f"(actual {_format('clp', curve.get('current_equity_clp'))})."
-            )
-    if summary.get("drawdown_mode") and summary.get("drawdown_mode") != "normal":
-        lines.append(f"- Modo por caida del patrimonio: {summary.get('drawdown_mode')}.")
-    lines.append(
-        f"- P15 venta maxima por sesion: {_format('pct', summary.get('max_sale_per_session_pct'))}; "
-        f"P16 plazo de los recortes: {_format('int', summary.get('reduction_max_weeks'))} semanas."
-    )
-    kinds: dict[str, list[str]] = {}
-    for item in positions:
-        kind = str(item.get("stop_kind") or "alerta")
-        kinds.setdefault(kind, []).append(str(item.get("ticker") or ""))
-    if kinds:
-        detail = "; ".join(f"{name}: {', '.join(tickers)}" for name, tickers in sorted(kinds.items()))
-        lines.append(f"- Tipo de stop (P11): {detail}.")
+    if extras:
+        lines.extend(extras)
+        lines.append("")
     return lines
 
 
 def _maps_section(report: StatsReport) -> list[str]:
-    """Mapas editables de factor y tema (v9, seccion 6)."""
+    """Mapas editables de factor y tema."""
     data = report.maps
     if not data:
         return []
@@ -1281,7 +978,7 @@ def _maps_section(report: StatsReport) -> list[str]:
 
 
 def _lots_section(report: StatsReport) -> list[str]:
-    """Detalle de lotes y promedios a la baja por posicion (regla 8 de v9)."""
+    """Detalle de lotes y promedios a la baja por posicion (R9)."""
     rows = [row for row in report.rows if _list(row.context.get("lots_detail"))]
     if not rows:
         return []
@@ -1314,47 +1011,6 @@ def _lots_section(report: StatsReport) -> list[str]:
             )
     lines.append("")
     return lines
-
-
-def _ledger_section(report: StatsReport) -> list[str]:
-    """Registro persistente de stops y decisiones que ``stats`` lee y escribe."""
-    positions = [
-        item for item in _list(_mapping(report.compliance).get("positions")) if isinstance(item, Mapping)
-    ]
-    if not positions:
-        return []
-    lines = ["## Registro de stops y decisiones (ledger)", ""]
-    lines.append(
-        "| Ticker | Stop inicial | Stop vigente | TP | Formula TP | Tipo heredada | Fecha adopcion | "
-        "Decision | Stop transicion (prop./fijado) | Fecha transicion | Tramos ejecutados | Tipo stop P11 |"
-    )
-    lines.append("|---|---:|---:|---:|---|---|---|---|---:|---|---|---|")
-    for item in positions:
-        lines.append(
-            f"| {item.get('ticker')} | {_format('num', item.get('initial_stop'))} | "
-            f"{_format('num', item.get('current_stop'))} | {_format('num', item.get('take_profit'))} | "
-            f"{item.get('tp_formula') or '-'} | {item.get('inherited_type') or '-'} | "
-            f"{item.get('adoption_date') or '-'} | {item.get('decision') or '-'} | "
-            f"{_format('num', item.get('transition_stop'))} | {item.get('transition_date') or '-'} | "
-            f"{', '.join(str(t) for t in _list(item.get('reduction_tranches_done'))) or '-'} | "
-            f"{item.get('stop_kind') or 'alerta'} |"
-        )
-    lines.append("")
-    lines.append(
-        "P11: ``orden`` significa que el usuario confirmo una orden Stop real con el mercado cerrado; "
-        "``alerta`` significa precio de alerta y salida en la siguiente sesion. El archivo del ledger "
-        "es editable: ``stop_kind``, ``decision`` y ``reduction_tranches_done`` se conservan entre "
-        "corridas. El stop vigente solo sube; el de transicion de una heredada se fija una vez."
-    )
-    lines.append("")
-    return lines
-
-
-def _revision_cell(fields: Mapping[str, object], key: str, suppressed_key: str) -> str:
-    """Revision de EPS; ``supr.`` cuando la base era < 0,25 USD."""
-    if fields.get(suppressed_key) is True:
-        return "supr. (base < 0,25 USD)"
-    return _format("pct_signed", fields.get(key))
 
 
 def _earnings_section(report: StatsReport) -> list[str]:
@@ -1481,7 +1137,7 @@ def _earnings_section(report: StatsReport) -> list[str]:
         "- **Revision EPS (v10):** se separa en **ano en curso** y **proximo ano** desde "
         "``eps_trend``. Si la base de consenso a 60 dias es menor a 0,25 USD, la cifra se "
         "muestra como ``supr.``: un centavo sobre una base minima es ruido, no una senal. "
-        "Una cifra a menos de 5 % del umbral es \"casi\", no \"cumplida\"; un margen o EPS "
+        'Una cifra a menos de 5 % del umbral es "casi", no "cumplida"; un margen o EPS '
         "con partidas extraordinarias no cuenta hasta separar lo puntual."
     )
     lines.append(
@@ -1496,88 +1152,29 @@ def _earnings_section(report: StatsReport) -> list[str]:
     lines.append(
         "- **Ultima revision / objetivo:** la fecha es el ultimo cambio de recomendacion u "
         "objetivo. Un potencial > 100 % o una fecha de mas de 90 dias marca el objetivo como "
-        "\"poco fiable\" en la seccion Analistas."
+        '"poco fiable" en la seccion Analistas.'
     )
     lines.append(
         "- Las cifras de Yahoo/Finviz no son fuente primaria: para una senal V1 usa el "
-        "documento enlazado en ``Ultimo reporte`` y etiquetalo PRIMARIO o SECUNDARIO."
+        "documento enlazado en ``Ultimo reporte`` y etiquetalo PRIMARIO o SECUNDARIO. Un "
+        "``-`` en ``Documento`` significa que no hubo un 8-K/10-Q ligado a la fecha de resultados: "
+        "no se enlaza uno equivocado."
     )
-    lines.append("")
-    return lines
-
-
-def _feasibility_section(report: StatsReport) -> list[str]:
-    """Paso 0b: escenarios y calendario semanal de reduccion calculados por el motor."""
-    data = report.feasibility
-    if not data:
-        return []
-    lines = ["## Factibilidad y calendario de reduccion (Paso 0b)", ""]
-    limits = _mapping(data.get("limits"))
-    lines.append(
-        f"Base P12 {_format('clp', data.get('base_p12_clp'))}; caja actual "
-        f"{_format('clp', data.get('cash_clp'))}; factor {data.get('factor_name') or '-'}; "
-        f"tema agregado {data.get('aggregate_theme') or '-'}."
-    )
-    lines.append(
-        f"P15: maximo {_format('pct', limits.get('max_sale_per_session_pct'))} del patrimonio por "
-        f"sesion; P16: tramos en {_format('int', limits.get('reduction_max_weeks'))} semanas "
-        "(25 % del tamano inicial por semana como maximo)."
-    )
-    lines.append("")
-    lines.append(
-        "| Escenario | Semanas | Factor % | Tope | Exceso | Tema % | Tope | Exceso | Caja % | "
-        "P7 min | Banda max | Caja ok | Sobre banda |"
-    )
-    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|")
-    for item in _list(data.get("scenarios")):
-        if not isinstance(item, Mapping):
-            continue
+    near = [
+        (row.ticker, bps)
+        for row in report.rows
+        if isinstance(bps := row.fields.get("oper_margin_yoy_bps"), (int, float))
+        and not isinstance(bps, bool)
+        and bps <= MARGIN_NEAR_BPS
+    ]
+    if near:
+        detail = ", ".join(f"{ticker} {bps:,.0f} pb" for ticker, bps in near)
         lines.append(
-            f"| {item.get('name')} | {_format('int', item.get('weeks'))} | "
-            f"{_format('pct', item.get('factor_pct'))} | {_format('pct', limits.get('factor_pct'))} | "
-            f"{_format('pct', item.get('factor_excess_pct'))} | {_format('pct', item.get('theme_pct'))} | "
-            f"{_format('pct', limits.get('theme_pct'))} | {_format('pct', item.get('theme_excess_pct'))} | "
-            f"{_format('pct', item.get('cash_pct'))} | {_format('pct', item.get('cash_min_pct'))} | "
-            f"{_format('pct', item.get('cash_band_max_pct'))} | "
-            f"{'si' if item.get('cash_ok') else 'no'} | {'si' if item.get('cash_over_band') else 'no'} |"
+            f"- **Margen operativo cerca o bajo el umbral de -300 pb Y/Y:** {detail}. La base de Yahoo "
+            "puede diferir de la del reporte (en MELI daba -293 pb y el 10-Q -348 pb): confirma con el "
+            "documento primario antes de contar la senal."
         )
     lines.append("")
-    calendar = [item for item in _list(data.get("calendar")) if isinstance(item, Mapping)]
-    if calendar:
-        lines.append(
-            "| Semana | Fecha | Reducciones (ticker: acciones / CLP) | Por que esta posicion | "
-            "Factor % | Tema % | Caja % |"
-        )
-        lines.append("|---:|---|---|---|---:|---:|---:|")
-        for week in calendar:
-            reductions = _list(week.get("reductions"))
-            if reductions:
-                detail = "; ".join(
-                    f"{item.get('ticker')}: {_format('qty', item.get('shares'))} / "
-                    f"{_format('clp', item.get('value_clp'))}"
-                    for item in reductions
-                    if isinstance(item, Mapping)
-                )
-                why = "; ".join(
-                    f"{item.get('ticker')}: {item.get('why')}"
-                    for item in reductions
-                    if isinstance(item, Mapping) and item.get("why")
-                )
-            else:
-                detail = (
-                    f"{week.get('ticker')}: {_format('qty', week.get('shares'))} / "
-                    f"{_format('clp', week.get('value_clp'))} ({week.get('reason')})"
-                )
-                why = str(week.get("reason") or "")
-            lines.append(
-                f"| {_format('int', week.get('week'))} | {week.get('date')} | {detail} | {why} | "
-                f"{_format('pct', week.get('factor_pct'))} | {_format('pct', week.get('theme_pct'))} | "
-                f"{_format('pct', week.get('cash_pct'))} |"
-            )
-        lines.append("")
-    if data.get("note"):
-        lines.append(f"- {data.get('note')}")
-        lines.append("")
     return lines
 
 
@@ -1612,8 +1209,7 @@ def _data_status_section(report: StatsReport) -> list[str]:
     incomplete = [item for item in _list(data.get("incomplete")) if isinstance(item, Mapping)]
     if incomplete:
         detail = "; ".join(
-            f"{item.get('ticker')}: {', '.join(str(m) for m in _list(item.get('missing')))}"
-            for item in incomplete
+            f"{item.get('ticker')}: {', '.join(str(m) for m in _list(item.get('missing')))}" for item in incomplete
         )
         lines.append(f"- Datos incompletos: {detail}.")
     lines.append("")
@@ -1715,12 +1311,10 @@ def _panel_json_section(report: StatsReport) -> list[str]:
         "panel": dict(report.panel),
         "compliance": dict(report.compliance),
         "maps": dict(report.maps),
-        "feasibility": dict(report.feasibility),
         "data_status": dict(report.data_status),
         "closed_history": dict(report.closed_history),
         "rows": [
-            {"ticker": row.ticker, "context": dict(row.context), "fields": dict(row.fields)}
-            for row in report.rows
+            {"ticker": row.ticker, "context": dict(row.context), "fields": dict(row.fields)} for row in report.rows
         ],
     }
     lines = ["## Datos del panel (JSON)", "", "```json"]
@@ -1836,56 +1430,6 @@ def _extended_hours_section(report: StatsReport) -> list[str]:
 _CLUSTER_LABELS: dict[str, str] = {"semis": "semis", "ia_ampliada": "IA ampliada"}
 
 
-def _required_data_section(report: StatsReport) -> list[str]:
-    """Checklist de los datos que el prompt v9 exige para poder analizar (seccion 7).
-
-    No decide nada: deja a la vista, en una sola tabla, si falta mercado, entrada,
-    curva ajustada por aportes, mapas o el tipo de stop P11. Asi el analisis no
-    tiene que descubrirlo leyendo todo el informe y puede declarar el supuesto.
-    """
-    summary = _mapping(_mapping(report.compliance).get("summary"))
-    rows = [item for item in _list(_mapping(report.compliance).get("positions")) if isinstance(item, Mapping)]
-    curve = summary.get("equity_curve")
-    max_adjusted = curve.get("max_equity_adjusted_clp") if isinstance(curve, Mapping) else None
-    entries = sum(1 for row in report.rows if _num(row.context.get("entry_usd")) is not None)
-    market_ok = bool(report.market) or report.regime is not None
-    factor_ok = bool(report.maps.get("factor_tickers"))
-    themes_ok = bool(report.maps.get("rows"))
-    kinds = sorted({str(item.get("stop_kind") or "alerta") for item in rows})
-    missing: list[str] = []
-    if not market_ok:
-        missing.append("seccion de mercado")
-    if entries < len(report.rows):
-        missing.append("precio medio de entrada USD")
-    if max_adjusted is None:
-        missing.append("patrimonio maximo ajustado por aportes")
-    if not factor_ok:
-        missing.append("mapa de factor IA")
-    if not themes_ok:
-        missing.append("mapa de temas")
-    lines = ["## Datos requeridos por el prompt (seccion 7)", ""]
-    lines.append("| Dato | Estado |")
-    lines.append("|---|---|")
-    lines.append(f"| Seccion de mercado / regimen | {'si' if market_ok else 'no'} |")
-    lines.append(f"| Precio medio de entrada USD | {entries}/{len(report.rows)} posiciones |")
-    lines.append(
-        f"| Patrimonio maximo ajustado por aportes | "
-        f"{_format('clp', max_adjusted) if max_adjusted is not None else 'no disponible'} |"
-    )
-    lines.append(
-        f"| Mapa de factor IA | "
-        f"{'si (' + str(len(_list(report.maps.get('factor_tickers')))) + ' tickers)' if factor_ok else 'sin configurar'} |"
-    )
-    lines.append(f"| Mapa de temas | {'si' if themes_ok else 'sin configurar'} |")
-    lines.append(f"| Tipo de stop P11 | {', '.join(kinds) if kinds else 'sin posiciones'} |")
-    lines.append(f"| Modalidad del stats | {report.mode or 'sin dato'} |")
-    lines.append("")
-    if missing:
-        lines.append(f"- **Falta para el prompt:** {', '.join(missing)}. Se aplica el supuesto declarado y se continua.")
-        lines.append("")
-    return lines
-
-
 def _market_section(report: StatsReport) -> list[str]:
     if not report.market and report.regime is None:
         return []
@@ -1932,14 +1476,10 @@ def _regime_block(regime: MarketRegime) -> list[str]:
                 f"({regime.alt_mode or 'sin modo'})."
             )
             if regime.near_threshold:
-                lines.append(
-                    "- Umbral que cambiaria de modo: "
-                    f"{', '.join(regime.near_threshold)}."
-                )
+                lines.append(f"- Umbral que cambiaria de modo: {', '.join(regime.near_threshold)}.")
             elif regime.alt_mode and regime.alt_mode != regime.mode:
                 lines.append(
-                    f"- El dato sospechoso cambia el modo a **{regime.alt_mode}**; "
-                    "confirmalo antes de usarlo."
+                    f"- El dato sospechoso cambia el modo a **{regime.alt_mode}**; confirmalo antes de usarlo."
                 )
     if regime.portfolio_breadth_pct is not None:
         lines.append(f"- Amplitud de la cartera: {_format('pct', regime.portfolio_breadth_pct)} bajo su SMA200.")
@@ -2033,3 +1573,47 @@ def _coverage_section(report: StatsReport) -> list[str]:
         lines.append(f"| {row.ticker} | {present}/{total} | {_format('pct', pct)} | {panel or '-'} |")
     lines.append("")
     return lines
+
+
+def render_stats_summary(report: StatsReport) -> str:
+    """Resumen compacto del stats (pocos KB): lo que hace falta para validar sin leer ~160 KB.
+
+    Panel v11 (stop duro, pesos, riesgo, alarmas, splits), ventanas de earnings y los
+    documentos primarios por posicion, que es lo que se abre para confirmar una senal V1.
+    """
+    data = report.compliance
+    summary = _mapping(data.get("summary")) if data else {}
+    cash = _format("pct", summary.get("cash_pct"))
+    lines = [
+        f"# Resumen del stats - cuenta {report.account}",
+        "",
+        f"Ultimo cierre regular ({report.today}) - FX {report.fx:.2f} - equity "
+        f"{report.equity_clp:,.0f} CLP - caja {cash}. El stats completo trae todos los campos.",
+        "",
+    ]
+    lines.extend(v11_panel_lines(_mapping(data.get("v11"))) if data else [])
+    windows = [
+        ("<= 5 sesiones", summary.get("earnings_5")),
+        ("<= 10 sesiones", summary.get("earnings_10")),
+        ("<= 15 sesiones", summary.get("earnings_15")),
+    ]
+    dated = [(label, [str(x) for x in _list(tickers)]) for label, tickers in windows]
+    if any(names for _, names in dated):
+        lines.append("## Earnings cercanos")
+        lines.append("")
+        lines.extend(f"- {label}: {', '.join(names)}" for label, names in dated if names)
+        lines.append("")
+    lines.append("## Documentos primarios del ultimo reporte")
+    lines.append("")
+    lines.append("| Ticker | Tipo | Fecha de resultados | Documento |")
+    lines.append("|---|---|---|---|")
+    for row in report.rows:
+        fields = row.fields
+        url = fields.get("last_report_url")
+        document = f"[abrir]({url})" if isinstance(url, str) and url else "- (sin 8-K/10-Q ligado a la fecha)"
+        lines.append(
+            f"| {row.ticker} | {fields.get('last_report_type') or '-'} | "
+            f"{fields.get('last_report_date') or '-'} | {document} |"
+        )
+    lines.append("")
+    return "\n".join(lines)

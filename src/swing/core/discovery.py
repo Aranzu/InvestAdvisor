@@ -22,7 +22,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from swing.core.engine import IndicatorFrame, relative_strength_percentiles
+from swing.core.frame import IndicatorFrame, relative_strength_percentiles
 from swing.core.fundamentals import Fundamentals, check_fundamentals, score_fundamentals
 from swing.core.models import Rejected, StrategyConfig
 from swing.core.reasons import Reason

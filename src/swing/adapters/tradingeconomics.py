@@ -19,11 +19,11 @@ import json
 import os
 import re
 import tempfile
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+
+from swing.adapters.http import fetch_text
 
 #: Pagina con la tabla de materias primas.
 COMMODITIES_URL = "https://tradingeconomics.com/commodities"
@@ -52,15 +52,7 @@ Fetcher = Callable[[], str | None]
 
 
 def _fetch_url(url: str) -> str | None:
-    request = urllib.request.Request(
-        url,
-        headers={"User-Agent": _USER_AGENT, "Accept-Language": "en-US,en;q=0.9"},
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_S) as response:
-            return bytes(response.read()).decode("utf-8", errors="replace")
-    except (urllib.error.URLError, OSError):
-        return None
+    return fetch_text(url, user_agent=_USER_AGENT, timeout=HTTP_TIMEOUT_S, pause_s=0.0)
 
 
 def _default_fetch() -> str | None:
@@ -281,9 +273,5 @@ class TradingEconomicsProvider:
 
 def provider_from_project(cache_dir: Path | None = None, *, offline: bool = False) -> TradingEconomicsProvider:
     """Provider con la cache en ``cache/tradingeconomics`` al lado del proyecto."""
-    root = (
-        cache_dir
-        if cache_dir is not None
-        else Path(__file__).resolve().parents[3] / "cache" / "tradingeconomics"
-    )
+    root = cache_dir if cache_dir is not None else Path(__file__).resolve().parents[3] / "cache" / "tradingeconomics"
     return TradingEconomicsProvider(root, offline=offline)

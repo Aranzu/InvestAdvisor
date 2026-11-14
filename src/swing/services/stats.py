@@ -39,28 +39,14 @@ from swing.adapters.fundamentals import YahooFundamentalsProvider
 from swing.adapters.tradingeconomics import TeCommodity, TradingEconomicsProvider
 from swing.core import v11 as v11_rules
 from swing.core.analysis import Analysis, ExtMarket, Market, PositionView, Quote, analyze
-from swing.core.briefing import build as build_briefing
 from swing.core.calendar import SessionCalendar
 from swing.core.commodities import COMMODITIES, Commodity, CommoditySpec
-from swing.core.compliance import (
-    STATUS_OK,
-    STATUS_OVERRISK,
-    STATUS_OVERWEIGHT,
-    STATUS_STOPPED,
-    ComplianceRow,
-    ComplianceSummary,
-    LedgerEntry,
-    breadth_pct,
-    plan_position,
-    summarize,
-)
 from swing.core.equity_curve import EquityCurve, build_curve
-from swing.core.feasibility import build_feasibility
 from swing.core.fundamentals import Fundamentals
 from swing.core.indicators import atr, heikin_ashi_state, rsi, sma, smoothed_heikin_ashi
 from swing.core.market import PriceSeries
 from swing.core.market_context import MARKET, MarketInstrument, MarketRegime, instrument, regime
-from swing.core.models import ComplianceConfig, FactorsConfig, StrategyConfig, V11Config
+from swing.core.models import FactorsConfig, StrategyConfig, V11Config
 from swing.core.report import OpenLot, PositionReport
 from swing.core.stats import (
     INSIDER_WINDOW_DAYS,
@@ -72,8 +58,7 @@ from swing.core.stats import (
     derive_fields,
     merge_fields,
 )
-from swing.services.ledger import save_ledger
-from swing.services.v11_state import load_v11_ledger, save_v11_ledger
+from swing.services.v11_state import load_v11_closed, load_v11_ledger, save_v11_ledger
 
 #: Sesiones del máximo/mínimo de 52 semanas.
 WEEKS_52_SESSIONS = 252
@@ -112,15 +97,14 @@ def collect_stats(
     te: TradingEconomicsProvider | None = None,
     sectors: Mapping[str, str] | None = None,
     window_days: int = BAR_WINDOW_DAYS,
-    compliance: ComplianceConfig,
+    v11: V11Config,
     factors: FactorsConfig | None = None,
-    ledger: Mapping[str, LedgerEntry] | None = None,
-    ledger_path: Path | None = None,
-    stop_kind: str = "",
-    v11: V11Config | None = None,
     v11_ledger_path: Path | None = None,
+    persist_state: bool = True,
 ) -> StatsReport:
     """Arma el informe por posición abierta. Nunca levanta por un ticker sin datos."""
+    if factors is not None:
+        factors = v11_rules.factors_with_cap(factors, v11, today=market.today)
     analysis = analyze(model, market, strategy, themes, sectors=sectors)
     positions = analysis.positions
     tickers = [view.ticker for view in positions]
@@ -180,7 +164,7 @@ def collect_stats(
         factors=factors,
         themes=theme_map,
         equity_clp=analysis.equity_clp,
-        max_theme_pct=compliance.max_theme_pct,
+        max_theme_pct=v11.max_theme_pct,
     )
     market_rows = _market_context(bars, market.today, window_days)
     market_regime = _market_regime(market_rows, strategy)
@@ -193,7 +177,7 @@ def collect_stats(
         enriched,
         analysis=analysis,
         invested_clp=invested_clp,
-        strategy=strategy,
+        max_theme_pct=v11.max_theme_pct,
         theme_map=theme_map,
     )
     factor_name = str(map_rows.get("factor_name") or "")
@@ -202,104 +186,54 @@ def collect_stats(
     panel["factor_pcts"] = {factor_name: factor_pct} if factor_name and factor_pct is not None else {}
     panel["factor_max_pct"] = {factor_name: factor_max} if factor_name and factor_max is not None else {}
     panel.update(_cash_history(model, analysis))
-    compliance_rows, new_ledger = _compliance_rows(
-        enriched,
-        model=model,
-        panel=panel,
-        compliance=compliance,
-        ledger=ledger or {},
+    curve = _equity_curve(model, bars, market, price_series, analysis, v11)
+    v11_prior = load_v11_ledger(v11_ledger_path) if v11_ledger_path is not None else {}
+    v11_closed = load_v11_closed(v11_ledger_path) if v11_ledger_path is not None else {}
+    evaluated = v11_rules.evaluate(
+        _v11_inputs(enriched),
+        cfg=v11,
         today=market.today,
-        equity_clp=analysis.equity_clp,
-        fx=analysis.fx,
-        stop_kind=stop_kind,
-    )
-    if ledger_path is not None:
-        save_ledger(ledger_path, new_ledger.values())
-    curve = _equity_curve(model, bars, market, price_series, analysis, compliance)
-    v11_result: dict[str, object] | None = None
-    feasibility_cfg, feasibility_factors = compliance, factors
-    if v11 is not None:
-        v11_prior = load_v11_ledger(v11_ledger_path) if v11_ledger_path is not None else {}
-        evaluated = v11_rules.evaluate(
-            [
-                {
-                    "ticker": row.ticker,
-                    "price": row.price,
-                    "entry": row.entry,
-                    "atr_pct": row.atr_pct,
-                    "weight_equity_pct": row.weight_equity_pct,
-                    "value_clp": row.value_clp,
-                }
-                for row in compliance_rows
-            ],
-            cfg=v11,
-            today=market.today,
-            ledger=v11_prior,
-            factor_tickers=_v11_factor_tickers(factors, v11.factor_name),
-            cash_pct=_as_number(panel.get("cash_pct")),
-            drawdown_pct=curve.drawdown_pct if curve is not None else None,
-        )
-        if v11_ledger_path is not None and v11_rules.should_persist(market.today, v11):
-            save_v11_ledger(v11_ledger_path, evaluated["ledger"])
-        v11_result = {k: v for k, v in evaluated.items() if k != "ledger"}
-        # v11 manda: las filas usan el stop duro (sin heredadas ni adopcion) y los topes
-        # de factor/tema no generan calendario de ventas (solo avisan y bloquean compras).
-        compliance_rows = _v11_normalize_rows(
-            compliance_rows, evaluated["positions"], compliance, equity_clp=analysis.equity_clp
-        )
-        feasibility_cfg = compliance.model_copy(update={"max_theme_pct": 100.0, "max_factor_pct": 100.0})
-        if factors is not None:
-            feasibility_factors = factors.model_copy(
-                update={
-                    "max_factor_pct": 100.0,
-                    "max_theme_pct": 100.0,
-                    "factors": {k: spec.model_copy(update={"max_pct": 100.0}) for k, spec in factors.factors.items()},
-                }
-            )
-    summary = summarize(
-        compliance_rows,
+        ledger=v11_prior,
+        factor_tickers=_v11_factor_tickers(factors, v11.factor_name),
         cash_pct=_as_number(panel.get("cash_pct")),
-        cfg=compliance,
-        factor_cfg=factors,
-        themes=theme_map,
-        regime_mode=market_regime.mode if market_regime is not None else "",
         drawdown_pct=curve.drawdown_pct if curve is not None else None,
-        equity_clp=analysis.equity_clp,
+        closed=v11_closed,
+        spy_vs_sma200_pct=market_regime.spy_vs_sma200_pct if market_regime is not None else None,
     )
+    if v11_ledger_path is not None and persist_state and v11_rules.should_persist(market.today, v11):
+        save_v11_ledger(v11_ledger_path, evaluated["ledger"], evaluated["closed"])
     qqq_series = _series(bars, "QQQ", market.today, window_days)[0]
     correlation, beta_spy, beta_qqq = _risk_metrics(
         enriched,
         price_series,
         spy=spy_series,
         qqq=qqq_series,
-        sessions=compliance.correlation_sessions,
+        sessions=v11.correlation_sessions,
     )
-    summary = replace(
-        summary,
-        breadth_pct=market_regime.portfolio_breadth_pct if market_regime is not None else None,
-        avg_correlation=correlation,
-        beta_spy=beta_spy,
-        beta_qqq=beta_qqq,
-        drawdown_pct=curve.drawdown_pct if curve is not None else None,
-        drawdown_mode=curve.mode if curve is not None else "normal",
-        suspicious_benchmarks=", ".join(market_regime.suspicious) if market_regime is not None else "",
-    )
-    compliance_dict = _compliance_to_dict(compliance_rows, summary, curve, today=market.today, compliance=compliance)
-    if v11_result is not None:
-        compliance_dict["v11"] = v11_result
+    compliance_dict: dict[str, object] = {
+        "v11": {k: v for k, v in evaluated.items() if k not in {"ledger", "closed"}},
+        "risk": {
+            "breadth_pct": market_regime.portfolio_breadth_pct if market_regime is not None else None,
+            "avg_correlation": correlation,
+            "beta_spy": beta_spy,
+            "beta_qqq": beta_qqq,
+            "drawdown_pct": curve.drawdown_pct if curve is not None else None,
+            "drawdown_mode": curve.mode if curve is not None else "normal",
+            "equity_curve": None
+            if curve is None
+            else {
+                "max_unit_value": curve.max_unit_value,
+                "current_unit_value": curve.current_unit_value,
+                "days_since_peak": curve.days_since_peak,
+                "max_equity_clp": curve.max_equity_clp,
+                "max_equity_date": curve.max_equity_date.isoformat() if curve.max_equity_date else None,
+                "current_equity_clp": curve.current_equity_clp,
+                "max_equity_adjusted_clp": curve.max_equity_adjusted_clp,
+            },
+        },
+    }
     closed = _closed_history(analysis, SessionCalendar.us())
     generated_at = dt.datetime.now(dt.UTC).replace(tzinfo=None)
-    feasibility = build_feasibility(
-        compliance_rows,
-        summary,
-        cfg=feasibility_cfg,
-        factor_cfg=feasibility_factors,
-        themes=theme_map,
-        equity_clp=analysis.equity_clp,
-        cash_clp=analysis.cash_clp,
-        fx=analysis.fx,
-        today=market.today,
-    )
     data_status = _data_status(
         today=market.today,
         generated_at=generated_at,
@@ -342,21 +276,8 @@ def collect_stats(
             "RS vs SPY = retorno relativo contra SPY (1M = 21 sesiones, 3M = 63 sesiones, "
             f"6M = {rs_lookback} sesiones; ``gates.rs_lookback_days``).",
         ),
-        briefing=(
-            build_briefing(
-                enriched,
-                panel=panel,
-                patrimonio_clp=_as_number(panel.get("patrimonio_clp")),
-                policy=strategy.briefing,
-                review=strategy.review,
-                semis_tickers=_semis_tickers(strategy),
-            )
-            if strategy.briefing is not None
-            else None
-        ),
         compliance=compliance_dict,
         maps=map_rows,
-        feasibility=feasibility,
         data_status=data_status,
         closed_history=closed,
         generated_at=generated_at,
@@ -378,9 +299,7 @@ def _series(
     'Limites de esta evaluacion' en vez de dejar la fila muda.
     """
     try:
-        series, repaired = provider.daily_bars_report(
-            ticker, start=today - dt.timedelta(days=window_days), end=today
-        )
+        series, repaired = provider.daily_bars_report(ticker, start=today - dt.timedelta(days=window_days), end=today)
     except ValueError:
         return None, "incoherent"
     except (CacheError, DataUnavailable):
@@ -422,9 +341,7 @@ def _context(
         "earnings_sessions": view.earnings_sessions if view.earnings_known else None,
         "entry_usd": view.open_price_usd,
         "first_entry": first.open_date.isoformat() if first is not None else None,
-        "days_since_first_entry": (
-            (today - first.open_date).days if first is not None and today is not None else None
-        ),
+        "days_since_first_entry": ((today - first.open_date).days if first is not None and today is not None else None),
         "ret_clp_pct": _ret_pct(view.value_clp, view.cost_clp),
         "ret_usd_pct": _ret_pct(view.price_usd, view.open_price_usd),
         "coverage_pct": (present / total * 100.0) if total > 0 else None,
@@ -503,9 +420,7 @@ def _insider_trades(finviz: FinvizProvider, ticker: str, today: dt.date) -> tupl
     """
     cutoff = today - dt.timedelta(days=INSIDER_WINDOW_DAYS)
     trades = [
-        trade
-        for trade in finviz.get_insiders(ticker, today=today)
-        if trade.date is not None and trade.date >= cutoff
+        trade for trade in finviz.get_insiders(ticker, today=today) if trade.date is not None and trade.date >= cutoff
     ]
     trades.sort(key=lambda trade: trade.date or dt.date.min, reverse=True)
     return tuple(
@@ -534,11 +449,8 @@ def _market_context(bars: YahooDataProvider, today: dt.date, window_days: int) -
 
 
 def _market_regime(instruments: Sequence[MarketInstrument], strategy: StrategyConfig) -> MarketRegime | None:
-    """Regimen del Paso 1 con los umbrales de ``briefing.regime``; ``None`` sin politica."""
-    policy = strategy.briefing
-    if policy is None:
-        return None
-    cfg = policy.regime
+    """Regimen de mercado (informativo) con los umbrales de ``regime`` de strategy.yaml."""
+    cfg = strategy.regime
     return regime(
         tuple(instruments),
         vix_max=cfg.vix_max,
@@ -552,112 +464,13 @@ def _market_regime(instruments: Sequence[MarketInstrument], strategy: StrategyCo
     )
 
 
-def _compliance_rows(
-    rows: Sequence[PositionStats],
-    *,
-    model: PositionReport,
-    panel: Mapping[str, object],
-    compliance: ComplianceConfig,
-    ledger: Mapping[str, LedgerEntry],
-    today: dt.date,
-    equity_clp: float | None = None,
-    fx: float | None = None,
-    stop_kind: str = "",
-) -> tuple[list[ComplianceRow], dict[str, LedgerEntry]]:
-    """Calcula el panel de cumplimiento y el ledger actualizado (stops que no bajan)."""
-    today = today if today is not None else dt.date.today()
-    patrimonio = _as_number(panel.get("patrimonio_clp"))
-    equity = equity_clp if equity_clp is not None and equity_clp > 0.0 else _as_number(panel.get("equity_clp"))
-    lots_by: dict[str, list[OpenLot]] = {}
-    for lot in model.lots:
-        lots_by.setdefault(lot.ticker, []).append(lot)
-
-    out: list[ComplianceRow] = []
-    entries: dict[str, LedgerEntry] = {}
-    for row in rows:
-        context = row.context
-        fields = row.fields
-        ticker = row.ticker
-        own = lots_by.get(ticker, [])
-        previous = ledger.get(ticker)
-        entry = _as_number(context.get("entry_usd"))
-        price = _as_number(context.get("price_usd"))
-        atr = _as_number(fields.get("atr"))
-        atr_pct = _as_number(fields.get("atr_pct"))
-        weight_equity = _as_number(context.get("weight_equity_pct"))
-        plan = plan_position(
-            ticker=ticker,
-            entry=entry,
-            price=price,
-            atr=atr,
-            atr_pct=atr_pct,
-            value_clp=_as_number(context.get("value_clp")),
-            patrimonio_clp=patrimonio,
-            weight_invested_pct=_as_number(context.get("weight_invested_pct")),
-            weight_equity_pct=weight_equity,
-            min_20=_as_number(fields.get("low_20")),
-            previous=previous,
-            stop_xtb=_ticker_stop(own),
-            tp_xtb=_ticker_tp(own),
-            target_price=_as_number(fields.get("target_price")),
-            analyst_count=_as_number(fields.get("analyst_count")),
-            earnings_sessions=_as_number(context.get("earnings_sessions")),
-            equity_clp=equity,
-            fx=fx,
-            stop_kind=stop_kind,
-            cfg=compliance,
-        )
-        decision_date = plan.decision_date
-        adoption_date = plan.adoption_date
-        if plan.decision in {"Si", "No"}:
-            if decision_date is None:
-                decision_date = today
-            if plan.decision == "Si" and adoption_date is None:
-                adoption_date = today
-        if (decision_date, adoption_date) != (plan.decision_date, plan.adoption_date):
-            plan = replace(plan, decision_date=decision_date, adoption_date=adoption_date)
-        out.append(plan)
-        if plan.initial_stop is not None and plan.current_stop is not None and entry is not None:
-            first_entry = previous.first_entry if previous is not None else _first_entry(own, today)
-            # El stop de transicion se fija una sola vez, y solo cuando la heredada
-            # se adopta (decision Si). Antes es una propuesta que se recalcula.
-            adopted = plan.decision == "Si" and plan.transition_stop is not None
-            transition_stop = plan.transition_stop if adopted else None
-            transition_date = plan.transition_date if adopted else None
-            if transition_stop is not None and transition_date is None:
-                transition_date = today
-            entries[ticker] = LedgerEntry(
-                ticker=ticker,
-                entry_usd=entry,
-                first_entry=first_entry,
-                initial_stop=plan.initial_stop,
-                current_stop=plan.current_stop,
-                take_profit=plan.take_profit,
-                tp_formula=plan.tp_formula,
-                transition_stop=transition_stop,
-                transition_date=transition_date,
-                inherited_type=plan.inherited_type,
-                adoption_date=adoption_date,
-                decision=plan.decision,
-                decision_date=decision_date,
-                reduction_tranches_done=plan.reduction_tranches_done,
-                stop_kind=plan.stop_kind,
-                stop_source=plan.stop_source,
-            )
-    return out, entries
-
-
-def _first_entry(lots: Sequence[OpenLot], today: dt.date) -> dt.date:
-    return min((lot.open_date for lot in lots), default=today)
-
-
 def _equity_curve(
     model: PositionReport,
     bars: YahooDataProvider,
     market: Market,
     held_series: Mapping[str, PriceSeries],
     analysis: Analysis,
-    compliance: ComplianceConfig,
+    cfg: V11Config,
 ) -> EquityCurve | None:
     """Curva de patrimonio ajustada por aportes, best effort."""
     if not model.cash:
@@ -677,7 +490,7 @@ def _equity_curve(
         fx_by_date=rates,
         fallback_fx=analysis.fx or 1.0,
         today=market.today,
-        cfg=compliance,
+        cfg=cfg,
     )
 
 
@@ -811,9 +624,7 @@ def _cash_history(model: PositionReport, analysis: Analysis) -> dict[str, object
     withdrawals = -sum(
         op.amount_clp for op in model.cash if op.kind in {"Withdrawal", "Retiro"} and op.amount_clp < 0.0
     )
-    external = [
-        op for op in model.cash if op.kind in {"Deposit", "Deposito", "Withdrawal", "Retiro"}
-    ]
+    external = [op for op in model.cash if op.kind in {"Deposit", "Deposito", "Withdrawal", "Retiro"}]
     recent = [
         {
             "date": op.when.date().isoformat(),
@@ -834,59 +645,36 @@ def _cash_history(model: PositionReport, analysis: Analysis) -> dict[str, object
     }
 
 
-def _v11_normalize_rows(
-    rows: Sequence[ComplianceRow],
-    v11_positions: Sequence[Mapping[str, object]],
-    cfg: ComplianceConfig,
-    *,
-    equity_clp: float | None,
-) -> list[ComplianceRow]:
-    """Filas del panel con el stop duro v11 como unico stop (sin heredadas A/B ni adopcion)."""
-    stops = {
-        str(item["ticker"]): float(item["hard_stop"])  # type: ignore[arg-type]
-        for item in v11_positions
-        if item.get("ticker") and isinstance(item.get("hard_stop"), (int, float))
-    }
-    out: list[ComplianceRow] = []
+def breadth_pct(entries: Sequence[Mapping[str, object]]) -> float | None:
+    """% de posiciones bajo su SMA200 a partir de filas con ``price_vs_sma200_pct``."""
+    known = [
+        float(value)
+        for row in entries
+        if isinstance(value := row.get("price_vs_sma200_pct"), (int, float)) and not isinstance(value, bool)
+    ]
+    if not known:
+        return None
+    return sum(1 for value in known if value < 0.0) / len(known) * 100.0
+
+
+def _v11_inputs(rows: Sequence[PositionStats]) -> list[dict[str, object]]:
+    """Entradas de ``v11.evaluate`` por posicion, desde el contexto y los campos del stats."""
+    out: list[dict[str, object]] = []
     for row in rows:
-        stop = stops.get(row.ticker)
-        if stop is None or row.price is None or row.price <= 0.0:
-            out.append(row)
-            continue
-        dist_price = (row.price - stop) / row.price * 100.0
-        dist_entry = (row.entry - stop) / row.entry * 100.0 if row.entry else None
-        risk = (
-            row.value_clp * max(0.0, dist_price) / 100.0 / equity_clp * 100.0
-            if row.value_clp and equity_clp and equity_clp > 0.0
-            else None
-        )
-        if row.price <= stop:
-            status = STATUS_STOPPED
-        elif risk is not None and risk > cfg.max_risk_position_pct:
-            status = STATUS_OVERRISK
-        elif row.weight_equity_pct is not None and row.weight_equity_pct > cfg.max_weight_hold_pct:
-            status = STATUS_OVERWEIGHT
-        else:
-            status = STATUS_OK
+        merged = {**row.context, **row.fields}
         out.append(
-            replace(
-                row,
-                current_stop=stop,
-                risk_stop=stop,
-                stop_source="stop duro v11",
-                stop_dist_price_pct=dist_price,
-                stop_dist_entry_pct=dist_entry,
-                risk_pct=risk,
-                risk_pct_theoretical=None,
-                break_even=None,
-                trailing_stop=None,
-                status=status,
-                inherited=False,
-                inherited_type="",
-                stop_registered=True,
-                stop_viable=True,
-                decision="",
-            )
+            {
+                "ticker": row.ticker,
+                "price": _as_number(row.context.get("price_usd")),
+                "entry": _as_number(row.context.get("entry_usd")),
+                "atr_pct": _as_number(row.fields.get("atr_pct")),
+                "weight_equity_pct": _as_number(row.context.get("weight_equity_pct")),
+                "value_clp": _as_number(row.context.get("value_clp")),
+                **{
+                    key: merged.get(key)
+                    for key in ("high_20", "atr", "averaged_down", "avg_down_lot_date", "avg_down_lot_price")
+                },
+            }
         )
     return out
 
@@ -894,132 +682,6 @@ def _v11_normalize_rows(
 def _v11_factor_tickers(factors: FactorsConfig | None, name: str) -> tuple[str, ...]:
     spec = factors.factors.get(name) if factors is not None else None
     return tuple(spec.tickers) if spec is not None else ()
-
-
-def _compliance_to_dict(
-    rows: Sequence[ComplianceRow],
-    summary: ComplianceSummary,
-    curve: EquityCurve | None,
-    *,
-    today: dt.date,
-    compliance: ComplianceConfig,
-) -> dict[str, object]:
-    """Version JSON-able del panel y su resumen (contrato del ``stats``)."""
-    calendar = SessionCalendar.us()
-    sessions_purchase = calendar.sessions_between(today, compliance.purchases_until)
-    sessions_liquidate = calendar.sessions_between(today, compliance.liquidate_until)
-    return {
-        "summary": {
-            "open_risk_pct": summary.open_risk_pct,
-            "max_open_risk_pct": summary.max_open_risk_pct,
-            "cash_pct": summary.cash_pct,
-            "min_cash_pct": summary.min_cash_pct,
-            "cash_band_max_pct": summary.cash_band_max_pct,
-            "equity_clp": summary.equity_clp,
-            "invested_clp": summary.invested_clp,
-            "factor_pcts": dict(summary.factor_pcts),
-            "factor_max_pct": dict(summary.factor_max_pct),
-            "theme_pcts": dict(summary.theme_pcts),
-            "aggregate_theme_pcts": dict(summary.aggregate_theme_pcts),
-            "max_theme_pct": summary.max_theme_pct,
-            "biggest_theme": summary.biggest_theme,
-            "biggest_theme_pct": summary.biggest_theme_pct,
-            "infractions": summary.infractions,
-            "mode": summary.mode,
-            "breadth_pct": summary.breadth_pct,
-            "avg_correlation": summary.avg_correlation,
-            "beta_spy": summary.beta_spy,
-            "beta_qqq": summary.beta_qqq,
-            "earnings_5": list(summary.earnings_5),
-            "earnings_10": list(summary.earnings_10),
-            "earnings_15": list(summary.earnings_15),
-            "drawdown_pct": summary.drawdown_pct,
-            "drawdown_mode": summary.drawdown_mode,
-            "regime_mode": summary.regime_mode,
-            "suspicious_benchmarks": summary.suspicious_benchmarks,
-            "inherited_counts": dict(summary.inherited_counts),
-            "decision_pending": list(summary.decision_pending),
-            "overweight": list(summary.overweight),
-            "overrisk": list(summary.overrisk),
-            "max_weight_hold_pct": summary.max_weight_hold_pct,
-            "max_weight_trim_pct": summary.max_weight_trim_pct,
-            "max_risk_position_pct": summary.max_risk_position_pct,
-            "max_sale_per_session_pct": summary.max_sale_per_session_pct,
-            "reduction_max_weeks": summary.reduction_max_weeks,
-            "sessions_to_purchases": sessions_purchase,
-            "sessions_to_liquidation": sessions_liquidate,
-            "purchases_until": compliance.purchases_until.isoformat(),
-            "liquidate_until": compliance.liquidate_until.isoformat(),
-            "equity_curve": None
-            if curve is None
-            else {
-                "max_unit_value": curve.max_unit_value,
-                "current_unit_value": curve.current_unit_value,
-                "drawdown_pct": curve.drawdown_pct,
-                "days_since_peak": curve.days_since_peak,
-                "mode": curve.mode,
-                "points": curve.points,
-                "max_equity_clp": curve.max_equity_clp,
-                "max_equity_date": curve.max_equity_date.isoformat() if curve.max_equity_date else None,
-                "current_equity_clp": curve.current_equity_clp,
-                "max_equity_adjusted_clp": curve.max_equity_adjusted_clp,
-            },
-        },
-        "positions": [
-            {
-                "ticker": row.ticker,
-                "price": row.price,
-                "entry": row.entry,
-                "atr_pct": row.atr_pct,
-                "value_clp": row.value_clp,
-                "weight_invested_pct": row.weight_invested_pct,
-                "weight_equity_pct": row.weight_equity_pct,
-                "initial_stop": row.initial_stop,
-                "current_stop": row.current_stop,
-                "previous_stop": row.previous_stop,
-                "transition_stop": row.transition_stop,
-                "transition_date": row.transition_date.isoformat() if row.transition_date else None,
-                "take_profit": row.take_profit,
-                "tp_formula": row.tp_formula,
-                "stop_dist_price_pct": row.stop_dist_price_pct,
-                "stop_dist_entry_pct": row.stop_dist_entry_pct,
-                "r_multiple": row.r_multiple,
-                "risk_pct": row.risk_pct,
-                "max_weight_open_pct": row.max_weight_open_pct,
-                "status": row.status,
-                "inherited": row.inherited,
-                "inherited_type": row.inherited_type,
-                "stop_registered": row.stop_registered,
-                "stop_viable": row.stop_viable,
-                "adoption_date": row.adoption_date.isoformat() if row.adoption_date else None,
-                "decision": row.decision,
-                "decision_date": row.decision_date.isoformat() if row.decision_date else None,
-                "reduction_tranches_done": list(row.reduction_tranches_done),
-                "stop_kind": row.stop_kind,
-                "new_entry_clp": row.new_entry_clp,
-                "new_entry_shares": row.new_entry_shares,
-                "new_entry_pct": row.new_entry_pct,
-                "break_even": row.break_even,
-                "trailing_stop": row.trailing_stop,
-                "stop_source": row.stop_source,
-                "risk_stop": row.risk_stop,
-                "risk_source": row.risk_source,
-                "risk_pct_theoretical": row.risk_pct_theoretical,
-                "stop_xtb": row.stop_xtb,
-                "tp_xtb": row.tp_xtb,
-                "stop_xtb_differs": row.stop_xtb_differs,
-                "tp_xtb_differs": row.tp_xtb_differs,
-                "earnings_sessions": row.earnings_sessions,
-            }
-            for row in rows
-        ],
-    }
-
-
-def _semis_tickers(strategy: StrategyConfig) -> tuple[str, ...]:
-    """Tickers curados del cluster de semis (Tipo B de las alertas SL)."""
-    clusters = strategy.risk.clusters
-    return tuple(clusters.semis.tickers) if clusters is not None else ()
 
 
 def _enrich_panel(
@@ -1033,7 +695,7 @@ def _enrich_panel(
     y ``stop_dist_pct`` eran campos legados del contexto de stats: el stop real y su
     distancia salen del panel de cumplimiento y de los hechos del motor, no de una
     regla paralela anclada a la entrada. Escribirlos aqui creaba una segunda fuente
-    de verdad que el prompt v10 pide ignorar.
+    de verdad que ya no se usan.
     """
     invested = sum(value for row in rows if (value := _as_number(row.context.get("value_clp"))) is not None)
     out: list[PositionStats] = []
@@ -1054,14 +716,14 @@ def _portfolio_panel(
     *,
     analysis: Analysis,
     invested_clp: float,
-    strategy: StrategyConfig,
+    max_theme_pct: float,
     theme_map: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """Resumen deterministico de la cartera: patrimonio, caja y pesos por tema.
 
     El patrimonio incluye la caja y las posiciones valuadas, de modo que los pesos
     suman 100 % sobre el capital realmente expuesto. ``theme_map`` (``factors.yaml``)
-    manda sobre el tema del export: es el archivo editable que pide el prompt v9.
+    manda sobre el tema del export: es el archivo editable.
     """
     equity_clp = analysis.equity_clp
     cash_clp = analysis.cash_clp
@@ -1088,7 +750,7 @@ def _portfolio_panel(
         "invested_pct": (invested_clp / base * 100.0) if base > 0.0 else None,
         "themes": themes,
         "aggregate_theme_pcts": aggregate,
-        "max_theme_pct": strategy.risk.max_theme_pct,
+        "max_theme_pct": max_theme_pct,
     }
 
 
@@ -1149,9 +811,7 @@ def _maps(
         else None
     )
     theme_limits = [
-        value
-        for value in (factors.max_theme_pct if factors is not None else None, max_theme_pct)
-        if value is not None
+        value for value in (factors.max_theme_pct if factors is not None else None, max_theme_pct) if value is not None
     ]
     max_theme = min(theme_limits) if theme_limits else None
     return {
@@ -1638,11 +1298,7 @@ def _ext_from_quote(q: Mapping[str, object], prefix: Literal["preMarket", "postM
         price=float(price),
         change=float(change) if isinstance(change, (int, float)) and not math.isnan(change) else None,
         change_pct=float(pct) if isinstance(pct, (int, float)) and not math.isnan(pct) else None,
-        volume=(
-            int(volume)
-            if isinstance(volume, (int, float)) and not math.isnan(volume) and volume > 0
-            else None
-        ),
+        volume=(int(volume) if isinstance(volume, (int, float)) and not math.isnan(volume) and volume > 0 else None),
         time_iso=_epoch_to_iso(q.get(f"{prefix}Time")),
         source="yahoo",
     )

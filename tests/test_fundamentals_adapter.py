@@ -186,9 +186,7 @@ def test_revision_eps_separa_ano_actual_y_proximo_y_suprime_base_pequena() -> No
 
 
 def test_crecimiento_ingresos_publica_la_serie_de_trimestres() -> None:
-    dates = pd.to_datetime(
-        ["2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31", "2026-03-31", "2026-06-30"]
-    )
+    dates = pd.to_datetime(["2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31", "2026-03-31", "2026-06-30"])
     revenue = [100.0, 100.0, 100.0, 100.0, 125.0, 130.0]
     financials = pd.DataFrame({"Total Revenue": revenue}, index=dates).T
 

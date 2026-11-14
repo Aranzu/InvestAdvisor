@@ -30,6 +30,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from swing.adapters.http import fetch_text
+
 #: Pagina de cotizacion de Finviz para un symbol.
 QUOTE_URL = "https://finviz.com/quote.ashx?t={symbol}"
 
@@ -66,15 +68,7 @@ InsiderFetcher = Callable[[str], str | None]
 
 
 def _fetch_url(url: str) -> str | None:
-    request = urllib.request.Request(
-        url,
-        headers={"User-Agent": _USER_AGENT, "Accept-Language": "en-US,en;q=0.9"},
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_S) as response:
-            return bytes(response.read()).decode("utf-8", errors="replace")
-    except (urllib.error.URLError, OSError):
-        return None
+    return fetch_text(url, user_agent=_USER_AGENT, timeout=HTTP_TIMEOUT_S, pause_s=0.15)
 
 
 def _default_fetch(symbol: str) -> str | None:

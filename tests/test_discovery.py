@@ -14,7 +14,7 @@ from pathlib import Path
 from swing import cli
 from swing.adapters.config_loader import load_strategy
 from swing.core.discovery import DiscoveredCandidate, earnings_gate_rejection, rank_candidates, theme_allowed
-from swing.core.engine import IndicatorFrame
+from swing.core.frame import IndicatorFrame
 from swing.core.fundamentals import Fundamentals
 from swing.core.market import Bar, PriceSeries
 from swing.core.models import ThemesConfig, WatchlistConfig
@@ -244,9 +244,7 @@ def test_filtro_de_extension_sobre_sma50() -> None:
         update={"screener": STRATEGY.screener.model_copy(update={"max_pct_above_sma50": 10.0})}
     )
     assert rank_candidates({"SPIKE": frame}, {}, strict, top=10).candidates == ()
-    libre = STRATEGY.model_copy(
-        update={"screener": STRATEGY.screener.model_copy(update={"max_pct_above_sma50": None})}
-    )
+    libre = STRATEGY.model_copy(update={"screener": STRATEGY.screener.model_copy(update={"max_pct_above_sma50": None})})
     assert [c.ticker for c in rank_candidates({"SPIKE": frame}, {}, libre, top=10).candidates] == ["SPIKE"]
 
 
@@ -307,45 +305,6 @@ def test_min_score_se_aplica_antes_del_top() -> None:
     assert [c.ticker for c in result.candidates] == ["GOOD"]
 
 
-def test_facts_tecnicos_y_de_earnings_para_la_ia() -> None:
-    frame = _frames()["UP"]
-    facts = cli._technical_facts(frame)
-    assert {"rsi", "pct_sobre_sma50", "pct_sobre_sma200", "pct_vs_max_52s", "atr_pct"} <= set(facts)
-    assert cli._earnings_facts(None, None, 20) == {"earnings_fecha": "desconocida"}
-    near = cli._earnings_facts(dt.date(2026, 10, 20), 5, 20)
-    assert near["earnings_en_sesiones"] == 5 and near["blackout_earnings_sesiones"] == 20
-
-
-def test_review_candidates_inyecta_tecnico_macro_y_momentum_en_pct() -> None:
-    from swing.core.llm import Confidence, LLMReview, ReviewContext, ThesisStatus
-
-    seen: dict[str, object] = {}
-
-    class _Spy:
-        def review(self, ticker, context, facts, today):  # type: ignore[no-untyped-def]
-            seen.update(facts)
-            return LLMReview(
-                ticker=ticker,
-                context=ReviewContext.SCREEN_REVIEW,
-                thesis_status=ThesisStatus.INTACT,
-                veto=False,
-                veto_reason=None,
-                key_facts=(),
-                search_conclusive=False,
-                confidence=Confidence.LOW,
-                requested_info=(),
-            )
-
-    candidate = rank_candidates(_frames(), {}, STRATEGY, top=1).candidates[0]
-    cli._review_candidates(
-        _Spy(), [candidate], {}, START, technical={"UP": {"rsi": 61.0}}, macro_context="Fed en pausa"
-    )
-    assert seen["rsi"] == 61.0
-    assert seen["contexto_macro"] == "Fed en pausa"
-    # momentum es multiplicativo (1.35 = +35 %); a la IA le llega el retorno, no 135.
-    assert seen["momentum_pct"] == round((candidate.momentum - 1.0) * 100, 1)
-
-
 def test_una_clase_de_accion_por_empresa() -> None:
     frames, themes = _two_in_trend()
     resumen = "Alphabet Inc. offers various products and platforms."
@@ -389,59 +348,6 @@ def test_puerta_g6_fecha_lejana_no_filtra() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_candidate_payload_escribe_ranking_y_anexa_veredicto() -> None:
-    from swing.core.llm import Confidence, LLMReview, ReviewContext, ThesisStatus, Verdict
-
-    candidate = DiscoveredCandidate(
-        ticker="GOOD",
-        theme="tema",
-        close=100.0,
-        momentum=1.3,
-        rs_percentile=90.0,
-        adv_usd=5_000_000.0,
-        atr_pct=2.0,
-        composite=70.0,
-        fundamental=60.0,
-        value=55.0,
-        quality=60.0,
-        growth=65.0,
-        projections=70.0,
-        coverage=1.0,
-        target_upside=0.2,
-    )
-    earnings = {"GOOD": dt.date(2026, 11, 1)}
-    to_earnings: dict[str, int | None] = {"GOOD": 12}
-
-    base = cli._candidate_payload([candidate], earnings, to_earnings, {}, {"GOOD": "skipped"})
-    assert base[0]["ticker"] == "GOOD"
-    assert base[0]["earnings_sessions"] == 12
-    assert base[0]["composite"] == 70.0
-    assert base[0]["data_quality"] == "sin_datos"
-    # Sin tesis todavia, el veredicto queda declarado en None (no se inventa)
-    # y el estado distingue presupuesto agotado de un fallo.
-    assert base[0]["verdict"] is None
-    assert base[0]["thesis_status"] == "skipped"
-
-    review = LLMReview(
-        ticker="GOOD",
-        context=ReviewContext.SCREEN_REVIEW,
-        thesis_status=ThesisStatus.INTACT,
-        veto=False,
-        veto_reason=None,
-        key_facts=(),
-        search_conclusive=False,
-        confidence=Confidence.HIGH,
-        requested_info=(),
-        accion="Comprar",
-        verdict=Verdict.BUY,
-        fundamento="crecimiento solido",
-    )
-    enriched = cli._candidate_payload([candidate], earnings, to_earnings, {"GOOD": review}, {"GOOD": "ok"})
-    assert enriched[0]["verdict"] == "BUY"
-    assert enriched[0]["thesis_status"] == "ok"
-    assert enriched[0]["fundamento"] == "crecimiento solido"
-
-
 def test_candidates_json_guarda_metadatos_y_diff(tmp_path: Path) -> None:
     candidate = DiscoveredCandidate(
         ticker="GOOD",
@@ -455,7 +361,7 @@ def test_candidates_json_guarda_metadatos_y_diff(tmp_path: Path) -> None:
         fundamental=60.0,
         data_quality="ok",
     )
-    payload = cli._candidate_payload([candidate], {}, {}, {}, {"GOOD": "ok"})
+    payload = cli._candidate_payload([candidate], {}, {})
     previous = [{"ticker": "OLD"}]
     diff = cli._diff_candidates(previous, payload)
     settings = {
@@ -495,47 +401,6 @@ def test_candidate_rows_acepta_el_formato_viejo(tmp_path: Path) -> None:
     path = tmp_path / "candidates.json"
     path.write_text(json.dumps([{"ticker": "AMD"}]), encoding="utf-8")
     assert cli._candidate_rows(path) == [{"ticker": "AMD"}]
-
-
-def test_presupuesto_de_tesis_corta_y_deja_los_restantes_sin_veredicto(monkeypatch) -> None:
-    from types import SimpleNamespace
-
-    from swing.core.llm import Confidence, LLMReview, ReviewContext, ThesisStatus
-    from swing.services import research
-
-    seen: list[str] = []
-
-    class _Spy:
-        def review(self, ticker, context, facts, today):  # type: ignore[no-untyped-def]
-            seen.append(ticker)
-            return LLMReview(
-                ticker=ticker,
-                context=ReviewContext.SCREEN_REVIEW,
-                thesis_status=ThesisStatus.INTACT,
-                veto=False,
-                veto_reason=None,
-                key_facts=(),
-                search_conclusive=False,
-                confidence=Confidence.LOW,
-                requested_info=(),
-            )
-
-    # Reloj falso: cada lectura avanza 10 s. ``deadline = 10 + 15 = 25``; el primer
-    # chequeo (20 < 25) deja pasar al primer candidato y el segundo (30 >= 25) corta.
-    clock = {"n": 0.0}
-
-    def fake_monotonic() -> float:
-        clock["n"] += 10.0
-        return clock["n"]
-
-    monkeypatch.setattr(research, "time", SimpleNamespace(monotonic=fake_monotonic))
-    frames, _ = _two_in_trend()
-    candidates = list(rank_candidates(frames, {}, STRATEGY, top=10).candidates)
-    assert len(candidates) == 2
-    reviews, skipped = research.review_candidates(_Spy(), candidates, {}, START, budget_s=15.0)
-    assert list(reviews) == [candidates[0].ticker]
-    assert skipped == (candidates[1].ticker,)
-    assert seen == [candidates[0].ticker]
 
 
 # --------------------------------------------------------------------------- #

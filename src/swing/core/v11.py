@@ -17,19 +17,13 @@ from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from swing.core.calendar import SessionCalendar
-from swing.core.models import (
-    Cluster,
-    Clusters,
-    ComplianceConfig,
-    FactorsConfig,
-    StrategyConfig,
-    V11Config,
-)
+from swing.core.models import FactorsConfig, V11Config
 
 STATUS_STOP = "STOP_DURO_TOCADO"
 STATUS_OVERWEIGHT = "SOBRE_PESO"
 STATUS_OVERRISK = "SOBRE_RIESGO"
 STATUS_ALARM = "ALARMA_REEVALUAR"
+STATUS_AVG_DOWN = "PROMEDIO_A_LA_BAJA"
 STATUS_OK = "OK"
 
 ANCHOR_ENTRY = "entry"
@@ -112,8 +106,10 @@ def evaluate(
     factor_tickers: Collection[str],
     cash_pct: float | None,
     drawdown_pct: float | None,
+    closed: Mapping[str, Mapping[str, Any]] | None = None,
+    spy_vs_sma200_pct: float | None = None,
 ) -> dict[str, Any]:
-    """Panel v11 por posicion y resumen, mas el ledger actualizado.
+    """Panel v11 por posicion y resumen, mas el ledger y las salidas (R11) actualizados.
 
     ``ledger`` vacio = migracion: cada posicion abierta se ancla a su precio de hoy
     (stop nuevo desde hoy). Con ledger no vacio, un ticker nuevo se ancla a su entrada.
@@ -166,10 +162,27 @@ def evaluate(
             alarm_date = None
 
         initial = anchor_price * (1.0 - stop_pct / 100.0)
-        stop = max(prior_stop, initial)
+        levels: list[tuple[float, str]] = [(initial, "inicial")]
+        if prior_stop > 0.0:
+            levels.append((prior_stop, "previo"))
         break_even = anchor_price + cfg.breakeven_r * r_unit
         if peak >= break_even:
-            stop = max(stop, anchor_price)
+            levels.append((anchor_price, "break-even"))
+        # Trailing Chandelier (R3): maximo de 20 ruedas - N x ATR14, solo desde +trailing_start_r.
+        high_20 = _num(item.get("high_20"))
+        atr_abs = _num(item.get("atr"))
+        trailing: float | None = None
+        if (
+            high_20 is not None
+            and atr_abs is not None
+            and atr_abs > 0.0
+            and peak >= anchor_price + cfg.trailing_start_r * r_unit
+        ):
+            level = high_20 - cfg.trailing_atr_mult * atr_abs
+            if level < price:  # un nivel sobre el precio no es colocable
+                trailing = level
+                levels.append((level, "trailing"))
+        stop, stop_source = max(levels, key=lambda pair: pair[0])
 
         dist_pct = (price - stop) / price * 100.0
         risk_pct = weight * max(0.0, dist_pct) / 100.0
@@ -185,6 +198,8 @@ def evaluate(
             calendar.sessions_between(dt.date.fromisoformat(str(alarm_date)), today) if alarm_date else None
         )
 
+        averaged = str(item.get("averaged_down") or "").lower() == "si"
+        avg_lot = f"{item.get('avg_down_lot_date') or '?'} a {item.get('avg_down_lot_price')}" if averaged else None
         touched = price <= stop
         overweight = weight > cfg.max_weight_hold_pct
         overrisk = risk_pct > cfg.risk_per_position_pct
@@ -195,6 +210,7 @@ def evaluate(
                 (STATUS_OVERWEIGHT, overweight),
                 (STATUS_OVERRISK, overrisk),
                 (STATUS_ALARM, alarm),
+                (STATUS_AVG_DOWN, averaged),
             )
             if on
         ]
@@ -210,6 +226,9 @@ def evaluate(
                 "anchor_price": anchor_price,
                 "stop_pct": stop_pct,
                 "hard_stop": stop,
+                "stop_source": stop_source,
+                "trailing_stop": trailing,
+                "avg_down_lot": avg_lot,
                 "stop_dist_pct": dist_pct,
                 "risk_pct": risk_pct,
                 "max_open_weight_pct": max_open_weight,
@@ -232,6 +251,19 @@ def evaluate(
             "last_value_clp": value_clp,
         }
 
+    # R11: una posicion que estaba en el ledger y ya no esta se cerro; si su ultimo cierre estaba en o
+    # bajo el stop duro, salio por stop y espera ``reentry_cooldown_sessions`` antes de volver.
+    now_held = {str(item.get("ticker") or "") for item in positions}
+    new_closed: dict[str, dict[str, Any]] = {k: dict(v) for k, v in (closed or {}).items() if k not in now_held}
+    for ticker, prior_entry in ledger.items():
+        if ticker in now_held:
+            continue
+        last = _num(prior_entry.get("last_price"))
+        stop_before = _num(prior_entry.get("hard_stop"))
+        by_stop = last is not None and stop_before is not None and last <= stop_before
+        new_closed[ticker] = {"date": today.isoformat(), "reason": "stop" if by_stop else "salida", "last_price": last}
+    reentry_wait = reentry_blocked(new_closed, today, cfg)
+
     factor_set = set(factor_tickers)
     factor_pct = sum(r["weight_equity_pct"] for r in rows if r["ticker"] in factor_set)
     cap = factor_cap(today, cfg)
@@ -248,6 +280,8 @@ def evaluate(
         blocks.append(f"riesgo abierto {open_risk:.1f}% > {cfg.max_open_risk_pct:g}%")
     if defensive:
         blocks.append("modo defensivo por caida del patrimonio")
+    if spy_vs_sma200_pct is not None and spy_vs_sma200_pct < 0:
+        blocks.append(f"SPY bajo su SMA200 ({spy_vs_sma200_pct:+.1f} %)")
 
     summary = {
         "positions": count,
@@ -261,102 +295,40 @@ def evaluate(
         "factor_cap_pct": cap,
         "drawdown_pct": drawdown_pct,
         "defensive": defensive,
+        "spy_vs_sma200_pct": spy_vs_sma200_pct,
         "stop_touched": [r["ticker"] for r in rows if STATUS_STOP in r["flags"]],
         "alarms": [r["ticker"] for r in rows if STATUS_ALARM in r["flags"]],
         "overweight": [r["ticker"] for r in rows if STATUS_OVERWEIGHT in r["flags"]],
         "overrisk": [r["ticker"] for r in rows if STATUS_OVERRISK in r["flags"]],
+        "avg_down": [f"{r['ticker']} ({r['avg_down_lot']})" for r in rows if STATUS_AVG_DOWN in r["flags"]],
+        "reentry_wait": [f"{ticker} (faltan {left} sesiones)" for ticker, left in sorted(reentry_wait.items())],
         "buy_blocks": blocks,
         "splits": splits,
         "bootstrap": bootstrap,
-        "pending": ["trailing Chandelier", "R9 promediar", "R11 re-entrada"],
+        "pending": [],
     }
-    return {"positions": rows, "summary": summary, "ledger": new_ledger}
+    return {"positions": rows, "summary": summary, "ledger": new_ledger, "closed": new_closed}
 
 
-# --------------------------------------------------------------------------- #
-# Unificacion de umbrales: v11.yaml manda sobre los valores v10 que se solapan
-# --------------------------------------------------------------------------- #
+def reentry_blocked(closed: Mapping[str, Mapping[str, Any]], today: dt.date, cfg: V11Config) -> dict[str, int]:
+    """Tickers que salieron por stop y aun no cumplen la espera (R11): ``{ticker: sesiones que faltan}``."""
+    calendar = SessionCalendar.us()
+    out: dict[str, int] = {}
+    for ticker, event in closed.items():
+        if event.get("reason") != "stop":
+            continue
+        try:
+            day = dt.date.fromisoformat(str(event.get("date")))
+        except ValueError:
+            continue
+        left = cfg.reentry_cooldown_sessions - calendar.sessions_between(day, today)
+        if left > 0:
+            out[ticker] = left
+    return out
 
 
-def unify_strategy(
-    strategy: StrategyConfig,
-    cfg: V11Config,
-    *,
-    today: dt.date,
-    factor_tickers: Collection[str] = (),
-) -> StrategyConfig:
-    """``strategy.yaml`` con los umbrales v11 aplicados (una sola fuente de verdad).
-
-    ``model_copy`` no revalida: los valores nuevos se eligen para respetar los mismos
-    limites que los validadores de ``RiskConfig`` y ``BriefingConfig``.
-    """
-    cap = factor_cap(today, cfg)
-    risk = strategy.risk
-    clusters = risk.clusters
-    if clusters is not None:
-        tickers = tuple(factor_tickers) or clusters.ia_ampliada.tickers
-        clusters = Clusters(
-            semis=Cluster(max_pct=cap, themes=clusters.semis.themes, tickers=clusters.semis.tickers),
-            ia_ampliada=Cluster(max_pct=cap, themes=clusters.ia_ampliada.themes, tickers=tickers),
-        )
-    new_risk = risk.model_copy(
-        update={
-            "risk_per_trade_pct": cfg.risk_per_position_pct,
-            "max_position_pct": cfg.max_weight_hold_pct,
-            "max_theme_pct": cfg.max_theme_pct,
-            "max_open_trades": cfg.max_positions,
-            "max_heat_pct": cfg.max_open_risk_pct,
-            "max_stop_distance_pct": cfg.hard_stop_max_pct,
-            "cash_buffer_pct": 0.0,
-            "clusters": clusters,
-        }
-    )
-    update: dict[str, Any] = {
-        "risk": new_risk,
-        "legacy": strategy.legacy.model_copy(update={"max_loss_from_cost_pct": cfg.hard_stop_max_pct}),
-    }
-    if strategy.briefing is not None:
-        update["briefing"] = strategy.briefing.model_copy(
-            update={
-                "position_max_pct": cfg.max_weight_hold_pct,
-                "theme_max_pct": cfg.max_theme_pct,
-                "ia_ampliada_max_pct": cap,
-                "cash_min_pct": 0.0,
-                "cash_max_pct": 100.0,
-            }
-        )
-    return strategy.model_copy(update=update)
-
-
-def unify_compliance(compliance: ComplianceConfig, cfg: V11Config, *, today: dt.date) -> ComplianceConfig:
-    """``config.yaml`` (P1-P16) con los umbrales v11 aplicados.
-
-    La caja deja de ser restriccion y el riesgo de las posiciones abiertas solo avisa (no
-    genera recortes): el 2 % define el tamano al abrir.
-    """
-    return compliance.model_copy(
-        update={
-            "risk_per_open_pct": cfg.risk_per_position_pct,
-            "max_weight_open_pct": cfg.max_weight_hold_pct,
-            "max_weight_hold_pct": cfg.max_weight_hold_pct,
-            "max_weight_hold_trim_pct": cfg.max_weight_hold_trim_pct,
-            # R1 rige al abrir (risk_per_open_pct); en posiciones abiertas el riesgo solo avisa.
-            "max_risk_position_pct": 100.0,
-            "max_open_risk_pct": cfg.max_open_risk_pct,
-            "max_factor_pct": factor_cap(today, cfg),
-            "max_theme_pct": cfg.max_theme_pct,
-            "min_cash_pct": 0.0,
-            "cash_band_max_pct": 100.0,
-            "stop_atr_mult": cfg.hard_stop_atr_mult,
-            "stop_min_pct": 1.0,
-            "stop_max_pct": cfg.hard_stop_max_pct,
-            "defensive_drawdown_pct": cfg.defensive_drawdown_pct,
-        }
-    )
-
-
-def unify_factors(factors: FactorsConfig, cfg: V11Config, *, today: dt.date) -> FactorsConfig:
-    """``factors.yaml`` con el tope escalonado vigente para el factor IA."""
+def factors_with_cap(factors: FactorsConfig, cfg: V11Config, *, today: dt.date) -> FactorsConfig:
+    """``factors.yaml`` con el tope escalonado vigente para el factor IA (v11.yaml es la unica fuente)."""
     cap = factor_cap(today, cfg)
     spec = factors.factors.get(cfg.factor_name)
     if spec is None:

@@ -102,31 +102,6 @@ def _report(
     )
 
 
-def test_render_declara_datos_requeridos_p11_y_p15_p16() -> None:
-    row = PositionStats(
-        ticker="AAA",
-        context={"price_usd": 10.0, "entry_usd": 9.0, "value_clp": 300_000.0},
-        fields={},
-    )
-    report = replace(
-        _report((row,)),
-        compliance={
-            "summary": {
-                "max_sale_per_session_pct": 10.0,
-                "reduction_max_weeks": 4,
-            },
-            "positions": [{"ticker": "AAA", "stop_kind": "orden"}],
-        },
-        maps={"factor_configured": False},
-    )
-    text = render_stats(report)
-    assert "## Datos requeridos por el prompt (seccion 7)" in text
-    assert "| Tipo de stop P11 | orden |" in text
-    assert "P15 venta maxima por sesion: 10.00 %" in text
-    assert "P16 plazo de los recortes: 4 semanas" in text
-    assert "Factor IA: mapa no configurado" in text
-
-
 def test_render_incluye_secciones_formato_y_cobertura() -> None:
     row = PositionStats(
         ticker="AAA",
@@ -249,29 +224,6 @@ def test_stats_report_json_round_trip() -> None:
     assert restored == report
 
 
-def test_stats_report_json_round_trip_con_briefing() -> None:
-    from swing.core.briefing import Briefing, PositionBrief
-
-    briefing = Briefing(
-        positions=(PositionBrief(ticker="NVDA", flags=("RSI>70",), stop=100.0, stop_rule="precio - 3xATR"),),
-        alerts=("caja 10.00 % bajo el piso 15 %",),
-        position_max_pct=12.0,
-        theme_max_pct=35.0,
-        cash_pct=10.0,
-        cash_min_pct=15.0,
-        cash_max_pct=20.0,
-        semis_pct=30.0,
-        semis_max_pct=35.0,
-        ia_pct=44.0,
-        ia_max_pct=45.0,
-    )
-    report = replace(_report(()), briefing=briefing)
-    restored = StatsReport.from_dict(json.loads(json.dumps(report.to_dict())))
-    assert restored == report
-    assert restored.briefing is not None
-    assert restored.briefing.positions[0].flags == ("RSI>70",)
-
-
 def test_stats_report_from_dict_schema_inesperado() -> None:
     with pytest.raises(ValueError, match="schema"):
         StatsReport.from_dict({"schema": 999})
@@ -319,124 +271,6 @@ def test_materias_primas_sin_datos_no_inventa_precio() -> None:
     assert "| Cobre | - | - | - | - | - | - |" in text
 
 
-def test_render_panel_de_cumplimiento_y_resumen() -> None:
-    row = PositionStats(
-        ticker="AAA",
-        context={
-            "name": "Acorp",
-            "value_clp": 800_000.0,
-            "weight_invested_pct": 100.0,
-            "ret_clp_pct": 12.5,
-            "ret_usd_pct": 9.0,
-            "entry_usd": 100.0,
-        },
-        fields={"atr_pct": 4.0},
-    )
-    report = replace(
-        _report((row,)),
-        compliance={
-            "summary": {
-                "open_risk_pct": 1.2,
-                "max_open_risk_pct": 10.0,
-                "cash_pct": 20.0,
-                "min_cash_pct": 10.0,
-                "cash_band_max_pct": 20.0,
-                "factor_pcts": {"ia_ampliada": 44.0},
-                "factor_max_pct": {"ia_ampliada": 40.0},
-                "theme_pcts": {"IA": 100.0},
-                "max_theme_pct": 25.0,
-                "biggest_theme": "IA",
-                "biggest_theme_pct": 44.0,
-                "infractions": 1,
-                "mode": "cautela",
-                "breadth_pct": 40.0,
-                "avg_correlation": 0.71,
-                "beta_spy": 1.12,
-                "beta_qqq": 1.08,
-                "earnings_5": ["AAA"],
-                "earnings_10": ["AAA"],
-                "earnings_15": ["AAA"],
-                "drawdown_pct": -9.0,
-                "drawdown_mode": "cautela",
-                "regime_mode": "normal",
-                "sessions_to_purchases": 45,
-                "sessions_to_liquidation": 75,
-                "purchases_until": "2027-01-15",
-                "liquidate_until": "2027-03-01",
-                "equity_curve": {
-                    "max_unit_value": 110.0,
-                    "current_unit_value": 100.1,
-                    "drawdown_pct": -9.0,
-                    "days_since_peak": 12,
-                    "mode": "cautela",
-                    "points": 100,
-                },
-            },
-            "positions": [
-                {
-                    "ticker": "AAA",
-                    "weight_invested_pct": 100.0,
-                    "atr_pct": 4.0,
-                    "initial_stop": 90.0,
-                    "current_stop": 92.0,
-                    "stop_dist_price_pct": 8.0,
-                    "stop_dist_entry_pct": 8.0,
-                    "r_multiple": 0.8,
-                    "risk_pct": 1.2,
-                    "max_weight_open_pct": 9.4,
-                    "new_entry_pct": 6.0,
-                    "new_entry_clp": 500_000.0,
-                    "new_entry_shares": 5.0,
-                    "take_profit": 130.0,
-                    "inherited_type": "0",
-                    "stop_registered": True,
-                    "stop_viable": True,
-                    "status": "OK",
-                }
-            ],
-        },
-    )
-    text = render_stats(report)
-    assert "## Panel de cumplimiento (base P12 = equity XTB)" in text
-    assert "| AAA | - | 100.00 % | 4.00 % | 90.00 | 92.00 |" in text
-    assert "| 0.80 | 1.20 % | 6.00 % | 500,000 CLP | 5.0000 | 130.00 | 0 (sana) | si | si | OK |" in text
-    assert "- Riesgo abierto total: 1.20 % (P5 10.00 %)." in text
-    assert "- Factor ia_ampliada: 44.00 % (tope 40.00 %, base P12)." in text
-    assert "- Modo vigente: **cautela**" in text
-    assert "- Infracciones (stop tocado, P3 o P4): 1." in text
-    assert "- Amplitud de la cartera: 40.00 % bajo su SMA200." in text
-    assert "- Diversificacion: correlacion media por pares 0.71" in text
-    assert "- Earnings <= 5 sesiones: AAA." in text
-    assert "- Calendario P10: compras hasta 2027-01-15 (45 sesiones)" in text
-    assert "- Curva ajustada por aportes (valor cuota base 100): maximo 110.00" in text
-
-
-def test_render_panel_marca_la_heredada_tipo_a() -> None:
-    row = PositionStats(ticker="MU", context={"price_usd": 80.0, "entry_usd": 100.0}, fields={})
-    report = replace(
-        _report((row,)),
-        compliance={
-            "summary": {},
-            "positions": [
-                {
-                    "ticker": "MU",
-                    "price": 80.0,
-                    "entry": 100.0,
-                    "initial_stop": 82.0,
-                    "current_stop": 82.0,
-                    "stop_dist_price_pct": -2.5,
-                    "stop_dist_entry_pct": 18.0,
-                    "inherited_type": "A",
-                    "status": "HEREDADA_TIPO_A",
-                }
-            ],
-        },
-    )
-    text = render_stats(report)
-    assert "HEREDADA_TIPO_A" in text
-    assert "| MU | - | - | - | 82.00 | 82.00 | -2.50 % | +18.00 % |" in text
-
-
 def test_render_cantidad_con_decimales() -> None:
     row = PositionStats(ticker="MELI", context={"volume": 2.0771}, fields={})
     text = render_stats(_report((row,)))
@@ -448,89 +282,6 @@ def test_render_muestra_el_mercado_sin_contexto() -> None:
     market = (MarketInstrument(symbol="^VIX", label="VIX (volatilidad)", price=18.5, chg_1m_pct=10.0),)
     text = render_stats(replace(_report((row,)), market=market))
     assert "## Contexto de mercado" in text
-
-
-def test_render_v8_mapas_ledger_lotes_factibilidad_y_json() -> None:
-    row = PositionStats(
-        ticker="AAA",
-        context={
-            "price_usd": 100.0,
-            "entry_usd": 90.0,
-            "value_clp": 300_000.0,
-            "weight_pct": 30.0,
-            "first_entry": "2026-01-02",
-            "days_since_first_entry": 30,
-            "lots_detail": [{"date": "2026-01-02", "price_usd": 90.0, "shares": 3.0, "value_clp": 300_000.0}],
-        },
-        fields={"break_even": 90.0, "trailing_stop": 95.0},
-    )
-    report = replace(
-        _report((row,)),
-        maps={
-            "factor_name": "ia_ampliada",
-            "factor_pct": 30.0,
-            "factor_max_pct": 40.0,
-            "factor_tickers": ["AAA"],
-            "rows": [{"ticker": "AAA", "factor_ia": "si", "theme": "semis", "weight_pct": 30.0}],
-            "aggregate_theme": {"name": "semiconductores y equipos", "pct": 30.0, "max_pct": 25.0, "members": ["AAA"]},
-        },
-        feasibility={
-            "scenarios": [
-                {"name": "todo", "weeks": 2, "factor_pct": 35.0, "theme_pct": 20.0, "cash_pct": 12.0},
-            ],
-            "limits": {"factor_pct": 40.0, "theme_pct": 25.0},
-            "calendar": [
-                {"week": 1, "date": "2026-11-14", "reductions": [{"ticker": "AAA", "shares": 1.0, "value_clp": 10_000.0}], "factor_pct": 35.0, "theme_pct": 20.0, "cash_pct": 12.0}
-            ],
-        },
-        data_status={
-            "close_confirmed": True,
-            "last_session": "2026-11-06",
-            "next_session": "2026-11-09",
-            "incomplete": [{"ticker": "AAA", "missing": ["PEG"]}],
-        },
-        compliance={
-            "summary": {
-                "equity_curve": {
-                    "max_unit_value": 110.0,
-                    "current_unit_value": 100.0,
-                    "drawdown_pct": -9.0,
-                    "days_since_peak": 3,
-                    "max_equity_clp": 1_200_000.0,
-                    "max_equity_date": "2026-10-01",
-                    "current_equity_clp": 1_000_000.0,
-                    "max_equity_adjusted_clp": 1_100_000.0,
-                }
-            },
-            "positions": [
-                {
-                    "ticker": "AAA",
-                    "current_stop": 95.0,
-                    "break_even": 90.0,
-                    "trailing_stop": 95.0,
-                    "inherited_type": "B",
-                    "stop_viable": True,
-                    "status": "HEREDADA_TIPO_B",
-                }
-            ],
-        },
-        panel={"contributions_clp": 1_000_000.0, "withdrawals_clp": 0.0, "net_contributions_clp": 1_000_000.0, "cash_broker_clp": 50_000.0, "cash_calculated_clp": 50_000.0, "cash_difference_clp": 0.0, "recent_flows": []},
-    )
-    text = render_stats(report)
-    for heading in (
-        "## Mapas de factor y tema (base P12)",
-        "## Registro de stops y decisiones (ledger)",
-        "## Earnings, analistas y deterioro de tesis (V1)",
-        "## Factibilidad y calendario de reduccion (Paso 0b)",
-        "## Estado de los datos",
-        "## Datos del panel (JSON)",
-        "### Stops dinamicos",
-        "## Aportes y caja",
-    ):
-        assert heading in text
-    assert "Patrimonio maximo: 1,200,000 CLP el 2026-10-01" in text
-    assert '"schema": 11' in text
-    assert "Datos incompletos: AAA: PEG." in text
 
 
 def test_render_contexto_de_mercado() -> None:
@@ -715,7 +466,13 @@ def test_stats_report_json_round_trip_con_horario_extendido() -> None:
                 "price_source": "p",
                 "earnings_date": None,
                 "earnings_known": False,
-                "pre_market": {"price": 100.0, "change_pct": 1.0, "volume": 5, "time_iso": "2026-10-10T13:00:00Z", "source": "yahoo"},
+                "pre_market": {
+                    "price": 100.0,
+                    "change_pct": 1.0,
+                    "volume": 5,
+                    "time_iso": "2026-10-10T13:00:00Z",
+                    "source": "yahoo",
+                },
             }
         },
     )

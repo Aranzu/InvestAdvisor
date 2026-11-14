@@ -12,11 +12,11 @@ import typer
 
 from swing.adapters.cache import CacheError
 from swing.adapters.data_yahoo import MARKET_TZ, DataUnavailable, YahooDataProvider
+from swing.adapters.parallel import parallel_map
 from swing.core.analysis import Quote
 from swing.core.calendar import SessionCalendar
 from swing.core.dataquality import find_unadjusted_jumps
 from swing.core.market import PriceSeries
-from swing.core.reconcile import BrokerLot
 from swing.core.report import PositionReport
 
 #: Cierre de NYSE en hora local del mercado. El nucleo razona en sesiones, no en
@@ -49,18 +49,21 @@ def collect_series(
     Una vela contraditoria (p. ej. ``open > high``) de un ticker no puede tumbar el
     barrido de todo el universo: ese ticker queda sin datos y se declara.
     """
-    series: dict[str, PriceSeries] = {}
-    missing: list[str] = []
-    for ticker in tickers:
+
+    def fetch(ticker: str) -> PriceSeries | None:
         try:
             bars = provider.daily_bars(ticker, start=start, end=end)
         except (CacheError, DataUnavailable, ValueError):
+            return None
+        return None if bars.is_empty else bars
+
+    series: dict[str, PriceSeries] = {}
+    missing: list[str] = []
+    for ticker, bars in zip(tickers, parallel_map(fetch, tickers), strict=True):
+        if bars is None:
             missing.append(ticker)
-            continue
-        if bars.is_empty:
-            missing.append(ticker)
-            continue
-        series[ticker] = bars
+        else:
+            series[ticker] = bars
     return series, missing
 
 
@@ -72,11 +75,7 @@ def warn_jumps(series: dict[str, PriceSeries]) -> None:
     Los indices (``^VIX``, ``^TNX``, ``^DXY``) quedan fuera: no pueden partirse, y un
     VIX que sube mas de 30 % en un dia es una subida real, no un split.
     """
-    jumped = sorted(
-        name
-        for name, bars in series.items()
-        if not name.startswith("^") and find_unadjusted_jumps(bars)
-    )
+    jumped = sorted(name for name, bars in series.items() if not name.startswith("^") and find_unadjusted_jumps(bars))
     if jumped:
         typer.secho(
             f"  aviso: salto no ajustado (posible split) en {', '.join(jumped)}; "
@@ -126,18 +125,3 @@ def implied_fx(model: PositionReport) -> float:
     numerator = sum(lot.value_clp for lot in model.lots if lot.price_usd)
     denominator = sum(lot.volume * lot.price_usd for lot in model.lots if lot.price_usd)
     return numerator / denominator if denominator > 0.0 else 1.0
-
-
-def broker_lots(model: PositionReport) -> list[BrokerLot]:
-    """Lotes del reporte en la forma que consume ``reconcile_positions``."""
-    return [
-        BrokerLot(
-            id=lot.position_id,
-            ticker=lot.ticker,
-            volume=lot.volume,
-            open_price=lot.open_price_usd,
-            open_time=dt.datetime.combine(lot.open_date, dt.time.min),
-            stop_loss=lot.stop_usd,
-        )
-        for lot in model.lots
-    ]

@@ -1,61 +1,60 @@
 # InvestAdvisor (swing-engine)
 
-Asistente de portafolio para un inversionista chileno: acciones reales en XTB, sin
-apalancamiento, aportes mensuales, patrimonio en CLP. **Recomienda, nunca ejecuta
-órdenes.** Las decisiones son del usuario; nada de esto es asesoría financiera personalizada.
+Asistente de portafolio para un inversionista chileno: acciones reales en XTB, sin apalancamiento, aportes
+mensuales, patrimonio en CLP. **Recomienda, nunca ejecuta ordenes.** Las decisiones son del usuario; nada de esto
+es asesoria financiera personalizada.
 
-## Cómo se usa (el concepto)
-1. El usuario deja el export de XTB (`.xlsx`) en `posiciones/` **después del cierre**.
-2. El motor calcula indicadores y aplica las reglas de riesgo de forma determinista
-   (`swing stats`, `swing review`, `swing screen`).
-3. **Claude Code es el validador final**, y su análisis va **antes** del review: corre
-   `swing stats`, investiga (web, agentes, skills), escribe `state/analisis_cierre.md`
-   (primera línea `Datos al: AAAA-MM-DD`) y recién entonces corre `swing review`, que lo
-   incluye en su Veredicto. Si la fecha no coincide con el cierre, no se incluye.
-4. También revisa el mercado para proponer compras que pasen el filtro v11.
+## Como se usa (el concepto)
+1. El usuario deja el export de XTB (`.xlsx`) en `posiciones/` **despues del cierre**.
+2. El usuario escribe **`review`**. Ejecuta el proceso completo con la skill `/revision-cierre`:
+   `swing stats` -> fuentes primarias y noticias de las posiciones con alerta -> tu analisis en
+   `state/analisis_cierre.md` (primera linea `Datos al: AAAA-MM-DD`) -> `swing review` -> entrega con enlaces.
+   **Claude Code es el validador final**; no se usa ninguna API de IA externa.
+3. **`screen`** (compras) queda fuera de `review`: es lento y se pide aparte ("screen" o "busca compras").
+4. El usuario no deberia ejecutar comandos sueltos; `swing review` en la terminal solo da el informe determinista.
 
-No se usa ninguna API de IA externa (`llm.enabled: false` en `config/strategy.yaml`).
-Para el flujo completo usar la skill **`/revision-cierre`**.
-
-## Estrategia v11 (fuente: `docs/ESTRATEGIA_v11.md`; parámetros: `config/v11.yaml`)
-- **Capa 1, riesgo (rígida):** 2 % de riesgo por posición al *abrir*; stop duro =
-  min(30 %, 3×ATR14) bajo el ancla; riesgo abierto total ≤ 12 %; máx. 15 posiciones;
-  peso ≤ 12 % (recorta a 10 %); caja objetivo 10 % (blanda); tema ≤ 25 % y factor IA
-  con tope escalonado (49 → 44 → 40 %): solo bloquean compras, **sin ventas forzadas**.
-- **Capa 2, selección:** F-Score de Piotroski ≥ 7, margen operativo > 0, FCF > 0 y
-  momentum 12-1 en el tercio superior (`swing screen`).
-- **Capa 3, salidas:** stop duro tocado ⇒ vender 100 % la sesión siguiente; break-even a
-  +1,5R; alarma a −20 % desde la entrada ⇒ re-evaluar la tesis en 5 sesiones; re-entrada
-  tras un stop: ≥ 10 sesiones, SMA50 recuperada y RS 3M > 0.
-- Las posiciones previas a v11 reciben un stop nuevo desde la primera sesión v11
-  (`state/v11_ledger.json`, solo se escribe desde `start_date`).
-- Cada recomendación se etiqueta **REGLA** (obligatoria, cita regla y cifra) o **JUICIO**
-  (discutible, con el mejor argumento contrario). Convicción 4, 6 u 8.
+## Estrategia v11 (unica; fuente: `docs/ESTRATEGIA_v11.md`; parametros: `config/v11.yaml`)
+- **Capa 1, riesgo (rigida):** 2 % de riesgo por posicion al *abrir*; stop duro = min(30 %, 3xATR14) bajo el
+  ancla; riesgo abierto total <= 12 %; max. 15 posiciones; peso <= 12 % (recorta a 10 %); caja objetivo 10 %
+  (blanda); tema <= 25 % y factor IA con tope escalonado (49 -> 44 -> 40 %): solo bloquean compras, **sin ventas
+  forzadas**.
+- **Capa 2, seleccion (`screen`):** F-Score de Piotroski >= 7, margen operativo > 0, FCF > 0, momentum 12-1 en el
+  tercio superior; SPY bajo su SMA200 bloquea compras.
+- **Capa 3, salidas:** stop duro tocado => vender 100 % la sesion siguiente (R10); break-even y trailing
+  Chandelier desde +1,5R; alarma a -20 % desde la entrada => re-evaluar la tesis en 5 sesiones; promedio a la
+  baja (R9) y re-entrada tras un stop (R11, 10 sesiones) se avisan.
+- Las posiciones previas a v11 reciben un stop nuevo desde la primera sesion v11 (`state/v11_ledger.json`, solo se
+  escribe desde `start_date`).
+- Cada recomendacion se etiqueta **REGLA** (obligatoria, cita regla y cifra) o **JUICIO** (discutible, con el mejor
+  argumento contrario). Conviccion 4, 6 u 8.
 
 ## Comandos
 ```powershell
-.venv\Scripts\swing.exe stats      # ficha por posición + panel v11
-.venv\Scripts\swing.exe review     # órdenes por regla (sin IA)
-.venv\Scripts\swing.exe screen     # candidatos de compra (lento: baja ~500 tickers)
+.venv\Scripts\swing.exe stats      # ficha por posicion + panel v11
+.venv\Scripts\swing.exe review     # ordenes por regla (sin IA); sale 2 si hay ordenes
+.venv\Scripts\swing.exe screen     # candidatos de compra
 .venv\Scripts\python.exe -m pytest -q
 .venv\Scripts\ruff.exe check src tests
+.venv\Scripts\mypy.exe src/swing
 ```
-Cada corrida borra los informes anteriores de `output/`. `stats --offline` usa solo caché.
-**Tras cada `review`, `stats` o `screen`, entrega siempre el enlace al informe generado**
-(link markdown con la ruta relativa en `output/`, la que imprime el comando) para que el
-usuario lo abra con un clic.
+Cada corrida borra los informes anteriores de `output/`. El `stats` deja ademas `output/resumen_stats_*.md` (pocos
+KB: panel v11, earnings y documentos primarios): leelo en vez del stats completo. Con `--offline` no se escribe
+ningun ledger ni el diario. `state/diario_cierre.jsonl` es el diario de decisiones (forward-test): `review` imprime
+lo ocurrido desde fotos de >= 5 sesiones; usalo al validar.
+**Tras cada `review`, `stats` o `screen`, entrega siempre el enlace al informe generado** (link markdown con la
+ruta relativa en `output/`) para que el usuario lo abra con un clic.
 
-## Mapa del código
-- `core/` puro (sin disco ni red): `v11.py` (reglas v11), `piotroski.py`, `compliance.py`
-  (panel v10), `exits.py`/`engine.py` (`decide()`), `discovery.py` (screen), `planner.py`
-  (informe de review).
-- `adapters/` I/O: Yahoo, Finviz, caché, XTB xlsx, config (`config_loader.py`).
-- `services/` orquestación (`stats.py`, `v11_state.py`); `cli.py` solo comandos.
-- `config/v11.yaml` **manda** sobre los valores v10 que se solapan (los loaders los
-  unifican; sin ese archivo todo vuelve a v10). `core/v11.py: unify_*` define cuáles.
+## Mapa del codigo
+- `core/` puro (sin disco ni red): `v11.py` (reglas), `review.py` (ordenes e informe), `stats.py`, `discovery.py`,
+  `fundamentals.py`, `piotroski.py`, `frame.py`, `journal.py`, `analysis.py`, `report.py`.
+- `adapters/` I/O: Yahoo, Finviz, TradingEconomics, cache, export de XTB, config (`config_loader.py`), `http.py`,
+  `parallel.py`.
+- `services/` orquestacion (`stats.py`, `v11_state.py`, `journal.py`, `screen_support.py`); `cli.py` solo comandos.
+- `config/v11.yaml` = reglas; `config/strategy.yaml` = screener, indicadores y datos.
+- Historial de versiones anteriores: `docs/archivo/` (no rige).
 
 ## Reglas de trabajo
-- No ejecutar órdenes ni mover dinero; no pedir ni guardar claves en el chat.
+- No ejecutar ordenes ni mover dinero; no pedir ni guardar claves en el chat.
 - `state/`, `output/`, `cache/`, `posiciones/` y `.secrets/` no se versionan.
 - Los tests no deben escribir en `state/` (hay un aislamiento en `tests/conftest.py`).
 - Cambios de reglas: editar `config/v11.yaml` y `docs/ESTRATEGIA_v11.md` juntos.

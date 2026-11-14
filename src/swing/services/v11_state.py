@@ -28,8 +28,28 @@ def load_v11_ledger(path: Path) -> dict[str, dict[str, Any]]:
     }
 
 
-def save_v11_ledger(path: Path, ledger: Mapping[str, Mapping[str, Any]]) -> None:
-    payload = {"version": 1, "positions": {k: dict(ledger[k]) for k in sorted(ledger)}}
+def load_v11_closed(path: Path) -> dict[str, dict[str, Any]]:
+    """Salidas registradas (R11): ``{ticker: {date, reason, last_price}}``."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    closed = raw.get("closed") if isinstance(raw, dict) else None
+    if not isinstance(closed, dict):
+        return {}
+    return {str(ticker): dict(value) for ticker, value in closed.items() if isinstance(value, dict)}
+
+
+def save_v11_ledger(
+    path: Path,
+    ledger: Mapping[str, Mapping[str, Any]],
+    closed: Mapping[str, Mapping[str, Any]] | None = None,
+) -> None:
+    payload = {
+        "version": 1,
+        "positions": {k: dict(ledger[k]) for k in sorted(ledger)},
+        "closed": {k: dict((closed or {})[k]) for k in sorted(closed or {})},
+    }
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

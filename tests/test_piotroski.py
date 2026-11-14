@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import pytest
 
-from swing.core.engine import IndicatorFrame
+from swing.core.frame import IndicatorFrame
 from swing.core.fundamentals import Fundamentals, check_fundamentals
 from swing.core.models import FundamentalsConfig
 from swing.core.piotroski import AnnualInputs, f_score
@@ -137,7 +137,7 @@ def test_momentum_sin_historia_devuelve_none() -> None:
 
 
 def test_percentil_de_momentum_12_1_ordena_el_universo() -> None:
-    from swing.core.engine import relative_strength_percentiles
+    from swing.core.frame import relative_strength_percentiles
 
     rising = _frame_from([100.0 + i * 0.5 for i in range(300)])
     flat = _frame_from([100.0] * 300)

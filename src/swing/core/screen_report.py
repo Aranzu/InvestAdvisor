@@ -12,17 +12,6 @@ import datetime as dt
 from collections.abc import Mapping, Sequence
 
 from swing.core.discovery import DiscoveredCandidate, RejectedCandidate
-from swing.core.llm import LLMReview
-
-#: Estados de tesis y su etiqueta legible.
-THESIS_LABELS: dict[str, str] = {
-    "ok": "ok",
-    "skipped": "omitida por presupuesto",
-    "failed": "fallo de la IA",
-    "no_key": "sin clave del LLM",
-    "disabled": "sin IA en esta corrida",
-    "pending": "pendiente",
-}
 
 
 def _num(value: object, digits: int = 2) -> str:
@@ -120,9 +109,6 @@ def render_screen_report(report: ScreenReport) -> str:
     lines.append(f"| con score fundamental | {report.scored} |")
     lines.append(f"| guardados en el informe | {len(report.candidates)} |")
     lines.append(f"| universo | {report.universe_source} ({report.universe_count}) |")
-    thesis = report.thesis_summary_text()
-    if thesis:
-        lines.append(f"| tesis de la IA | {thesis} |")
     lines.append("")
 
     if report.candidates:
@@ -157,34 +143,13 @@ def render_screen_report(report: ScreenReport) -> str:
         lines.append("Sin candidatos que cumplan el tecnico, los fundamentales y los filtros.")
         lines.append("")
 
-    lines.append("## Tesis de la IA")
+    lines.append("## Tesis de compra")
     lines.append("")
-    if not report.candidates:
-        lines.append("Sin candidatos para consultar.")
-        lines.append("")
-    else:
-        for candidate in report.candidates:
-            review = report.reviews.get(candidate.ticker)
-            status = report.thesis_status.get(candidate.ticker, "pending")
-            if review is None:
-                lines.append(f"### {candidate.ticker} - sin tesis")
-                lines.append("")
-                lines.append(f"- Estado: {THESIS_LABELS.get(status, status)}.")
-                lines.append("")
-                continue
-            verdict = review.verdict.value if review.verdict is not None else "-"
-            confidence = review.confidence.value if review.confidence is not None else "-"
-            lines.append(f"### {candidate.ticker} - {verdict} ({confidence})")
-            lines.append("")
-            lines.append(f"- Estado de la tesis: {THESIS_LABELS.get(status, status)}.")
-            if review.fundamento:
-                lines.append(f"- Fundamento: {_cell(review.fundamento)}")
-            if review.catalizador:
-                lines.append(f"- Catalizador: {_cell(review.catalizador)}")
-            sources = tuple(fact.source_url for fact in review.key_facts if fact.source_url)
-            if sources:
-                lines.append("- Fuentes: " + ", ".join(sources))
-            lines.append("")
+    lines.append(
+        "Sin IA externa: la tesis de cada candidato (2 lineas, que la invalida, stop duro y tamano) "
+        "la escribe Claude Code en la sesion con la skill `revision-cierre`."
+    )
+    lines.append("")
 
     lines.append("## Filtros y exclusiones")
     lines.append("")
@@ -246,15 +211,12 @@ def render_screen_report(report: ScreenReport) -> str:
         "comparable entre sectores; el valor lo mide el P/E."
     )
     lines.append(
-        "- El universo del S&P 500 es el de **hoy**; cualquier backtest historico "
-        "arrastra sesgo de supervivencia."
+        "- El universo del S&P 500 es el de **hoy**; cualquier backtest historico arrastra sesgo de supervivencia."
     )
-    lines.append(
-        "- `screen` no fija stops, tamano ni ordenes: eso lo resuelve `review` con P1/P2/P12."
-    )
+    lines.append("- `screen` no fija stops, tamano ni ordenes: eso lo resuelve `review` con P1/P2/P12.")
     lines.append(
         f"- Candidatos persistidos en `{report.candidates_path or 'state/candidates.json'}`; "
-        "el JSON incluye metadatos, diff y estado de la tesis."
+        "el JSON incluye metadatos y diff."
     )
     lines.append("")
     lines.append("---")
@@ -282,8 +244,6 @@ class ScreenReport:
         candidates: Sequence[DiscoveredCandidate],
         earnings: Mapping[str, dt.date],
         sessions_to_earnings: Mapping[str, int | None],
-        reviews: Mapping[str, LLMReview],
-        thesis_status: Mapping[str, str],
         rejected: Sequence[RejectedCandidate] = (),
         in_blackout: Sequence[str] = (),
         no_date: Sequence[str] = (),
@@ -307,8 +267,6 @@ class ScreenReport:
         self.candidates = tuple(candidates)
         self.earnings = dict(earnings)
         self.sessions_to_earnings = dict(sessions_to_earnings)
-        self.reviews = dict(reviews)
-        self.thesis_status = dict(thesis_status)
         self.rejected = tuple(rejected)
         self.in_blackout = tuple(in_blackout)
         self.no_date = tuple(no_date)
@@ -317,14 +275,3 @@ class ScreenReport:
         self.missing = tuple(missing)
         self.diff = dict(diff or {})
         self.candidates_path = candidates_path
-
-    @property
-    def thesis_summary(self) -> dict[str, int]:
-        counts: dict[str, int] = {}
-        for status in self.thesis_status.values():
-            counts[status] = counts.get(status, 0) + 1
-        return counts
-
-    def thesis_summary_text(self) -> str:
-        counts = self.thesis_summary
-        return ", ".join(f"{count} {status}" for status, count in sorted(counts.items()))

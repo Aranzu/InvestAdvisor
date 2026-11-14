@@ -204,9 +204,6 @@ def test_falta_una_hoja_falla(tmp_path: Path) -> None:
         load_positions_report(path)
 
 
-
-
-
 def test_encabezado_faltante_falla(tmp_path: Path) -> None:
     open_rows = [
         (

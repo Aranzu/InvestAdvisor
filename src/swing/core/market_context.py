@@ -54,7 +54,7 @@ class MarketInstrument:
 
 @dataclass(frozen=True, slots=True)
 class MarketRegime:
-    """Resumen del regimen de mercado del Paso 1 de ``PROMPT PORTAFOLIO`` v6.
+    """Resumen del regimen de mercado (contexto informativo, no decide ordenes).
 
     ``count`` son las senales de estres cumplidas (VIX, SPY, 10Y, DXY): 0-1 bajo,
     2 medio, >=3 alto. ``near_threshold`` lista las senales que estan a menos de
@@ -233,9 +233,7 @@ def regime(
 
     # Escenario alterno: solo si hay un benchmark sospechoso, con su dato valido.
     all_items = {
-        symbol: item
-        for symbol, item in by_symbol.items()
-        if symbol in {"^VIX", "SPY", "^TNX", "DX-Y.NYB", "QQQ"}
+        symbol: item for symbol, item in by_symbol.items() if symbol in {"^VIX", "SPY", "^TNX", "DX-Y.NYB", "QQQ"}
     }
     alt_count = alt_level = alt_bucket = alt_mode = None
     if suspicious:

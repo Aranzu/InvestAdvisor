@@ -39,11 +39,13 @@ def test_stats_offline_escribe_el_informe(tmp_path: Path) -> None:
         ],
     )
     assert result.exit_code == 0, result.output
-    assert "# Estadisticas de posiciones" in result.output
-    assert "Informe escrito" in result.output
+    # La consola muestra el resumen compacto; el informe completo va al archivo.
+    assert "# Resumen del stats" in result.output
+    assert "Informe completo escrito" in result.output
     assert out.is_file()
 
     text = out.read_text(encoding="utf-8")
+    assert "# Estadisticas de posiciones" in text
     assert "## Posicion y valuacion" in text
     assert "## Cobertura de datos" in text
     assert "## Limites de esta evaluacion" in text

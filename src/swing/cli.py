@@ -12,18 +12,15 @@ import datetime as dt
 import hashlib
 import json
 import sys
+import warnings
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
-from swing.adapters.cache import CacheError
 from swing.adapters.config_loader import (
     ConfigError,
-    load_broker,
-    load_compliance,
     load_factors,
     load_strategy,
     load_themes,
@@ -31,19 +28,16 @@ from swing.adapters.config_loader import (
     load_watchlist,
 )
 from swing.adapters.data_yahoo import (
-    DataUnavailable,
-    YahooDataProvider,
     provider_from_project,
     sectors_from,
     to_yahoo_symbol,
 )
 from swing.adapters.finviz import provider_from_project as finviz_provider_from_project
 from swing.adapters.fundamentals import provider_from_project as fundamentals_provider_from_project
-from swing.adapters.llm import client_from_env
-from swing.adapters.search import search_from_env
 from swing.adapters.tradingeconomics import provider_from_project as te_provider_from_project
 from swing.adapters.universe import UniverseUnavailable, sp500_universe
 from swing.adapters.xtb_report import ReportFormatError, load_positions_report
+from swing.core import journal as decision_journal
 from swing.core.analysis import Market
 from swing.core.calendar import SessionCalendar
 from swing.core.dataquality import sessions_to_earnings
@@ -54,38 +48,19 @@ from swing.core.discovery import (
     technical_survivors,
     theme_allowed,
 )
-from swing.core.engine import (
-    IndicatorFrame,
-    MarketSnapshot,
-    decide,
-    position_exposures,
-    relative_strength_percentiles,
-)
-from swing.core.fundamentals import AxisRatings, Fundamentals, rate_axes, score_fundamentals
-from swing.core.llm import LLMReview, ReviewContext, ThesisStatus
-from swing.core.models import BrokerConfig, RegimeState, StrategyConfig, ThemesConfig, WatchlistConfig
-from swing.core.planner import (
-    adopt_positions,
-    build_review_report,
-    render_action_table,
-    render_review,
-    render_review_report,
-    render_table,
-    review_narrative_facts,
-)
-from swing.core.portfolio import PortfolioState
+from swing.core.frame import IndicatorFrame
+from swing.core.models import StrategyConfig, ThemesConfig, WatchlistConfig
 from swing.core.reasons import Reason
-from swing.core.reconcile import reconcile_positions
 from swing.core.report import PositionReport
 from swing.core.report import group_open as _group_open
+from swing.core.review import Order, build_orders, render_review
 from swing.core.screen_report import ScreenReport, render_screen_report
-from swing.core.stats import StatsReport
+from swing.core.stats import StatsReport, render_stats_summary
 from swing.core.stats import render_stats as _render_stats
-from swing.core.verdict import DecisionRecord
-from swing.services.ledger import load_ledger as _load_ledger
-from swing.services.market_data import broker_lots as _broker_lots
+from swing.core.v11 import reentry_blocked as v11_reentry_blocked
+from swing.core.v11 import should_persist as v11_should_persist
+from swing.services.journal import load_journal, save_journal
 from swing.services.market_data import collect_series as _collect_series
-from swing.services.market_data import implied_fx as _implied_fx
 from swing.services.market_data import last_closed_session as _last_closed_session
 from swing.services.market_data import live_fx as _live_fx
 from swing.services.market_data import live_quotes as _live_quotes
@@ -96,28 +71,16 @@ from swing.services.paths import newest_report as _newest_report
 from swing.services.paths import newest_report_or_none as _newest_report_or_none
 from swing.services.paths import output_dir as _output_dir
 from swing.services.paths import prune_outputs as _prune_outputs
-from swing.services.paths import registry_path as _registry_path
 from swing.services.paths import report_dir as _report_dir
 from swing.services.paths import review_path as _review_path
 from swing.services.paths import screen_path as _screen_path
 from swing.services.paths import stats_paths as _stats_paths
-from swing.services.registry import append_records as _append_records
-from swing.services.registry import latest_by_ticker as _latest_by_ticker
-from swing.services.registry import load_history as _load_history
-from swing.services.research import candidate_earnings as _candidate_earnings
-from swing.services.research import earnings_facts as _earnings_facts
-from swing.services.research import macro_brief as _macro_brief
-from swing.services.research import macro_data as _macro_data
-from swing.services.research import num as _num
-from swing.services.research import pct as _pct
-from swing.services.research import portfolio_narrative as _portfolio_narrative
-from swing.services.research import review_candidates as _review_candidates
-from swing.services.research import review_fields as _review_fields
-from swing.services.research import review_positions as _review_positions
-from swing.services.research import technical_facts as _technical_facts
+from swing.services.screen_support import candidate_earnings as _candidate_earnings
+from swing.services.screen_support import num as _num
+from swing.services.screen_support import pct as _pct
 from swing.services.stats import collect_stats as _collect_stats
-from swing.services.stats import fundamentals_from_report as _stats_fundamentals
 from swing.services.stats import save_report as _save_stats_report
+from swing.services.v11_state import load_v11_closed
 
 app = typer.Typer(
     add_completion=False,
@@ -132,6 +95,7 @@ DEFAULT_CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
 
 #: Version del documento ``state/candidates.json``. Sube cuando cambia la forma.
 CANDIDATES_SCHEMA = 1
+
 
 def _force_utf8_stdout() -> None:
     """Alinea la consola con UTF-8 para que el informe no aborte al imprimirse.
@@ -174,7 +138,6 @@ def _collect_and_save_stats(
     show_context: bool = False,
     config_dir: Path = DEFAULT_CONFIG_DIR,
     write_json: bool = False,
-    stop_kind: str = "",
 ) -> tuple[StatsReport, Path, Path | None]:
     """Arma, escribe el Markdown y, si se pide, el JSON; devuelve el informe.
 
@@ -206,13 +169,16 @@ def _collect_and_save_stats(
             sectors = sectors_from(missing)
 
     try:
-        compliance = load_compliance(config_dir / "config.yaml")
         factors = load_factors(config_dir / "factors.yaml")
         v11_cfg = load_v11(config_dir / "v11.yaml")
     except ConfigError as exc:
         typer.secho(f"FALLA  config: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
-    ledger_file = _ledger_path(compliance.ledger_name)
+    if v11_cfg is None:
+        typer.secho(
+            f"FALLA  config: falta {config_dir / 'v11.yaml'} (la estrategia v11)", fg=typer.colors.RED, err=True
+        )
+        raise typer.Exit(code=1)
     fprovider = fundamentals_provider_from_project(cache_dir, offline=offline)
     finviz = finviz_provider_from_project(offline=offline)
     te = te_provider_from_project(offline=offline)
@@ -226,15 +192,12 @@ def _collect_and_save_stats(
         bars=provider,
         te=te,
         sectors=sectors,
-        compliance=compliance,
         factors=factors,
-        ledger=_load_ledger(ledger_file),
-        ledger_path=ledger_file,
-        stop_kind=stop_kind,
         v11=v11_cfg,
         v11_ledger_path=_ledger_path("v11_ledger.json"),
+        persist_state=not offline,  # con --offline los precios son de cache: no mover stops
     )
-    informe = _render_stats(stats_report, show_context=show_context)
+    informe = _render_stats(stats_report, show_context=show_context, include_json=False)
     if out is not None:
         path = out
         json_path = out.with_suffix(".json") if write_json else None
@@ -245,9 +208,15 @@ def _collect_and_save_stats(
     path.write_text(informe, encoding="utf-8")
     if json_path is not None:
         _save_stats_report(stats_report, json_path)
+    summary_path: Path | None = None
+    if out is None:
+        summary_path = path.with_name(path.name.replace("stats_", "resumen_stats_", 1))
+        summary_path.write_text(render_stats_summary(stats_report), encoding="utf-8")
     if out is None and out_dir is None:
         keep = (path, json_path) if json_path is not None else (path,)
-        _prune_outputs(path.parent, keep=keep)
+        _prune_outputs(path.parent, keep=(*keep, summary_path) if summary_path is not None else keep)
+    if summary_path is not None:
+        typer.echo(f"  resumen escrito en {summary_path}")
     return stats_report, path, json_path
 
 
@@ -284,13 +253,6 @@ def stats(
         bool,
         typer.Option("--json", help="Escribe tambien el JSON estructurado. Por defecto solo el Markdown."),
     ] = False,
-    stop_tipo: Annotated[
-        str,
-        typer.Option(
-            "--stop-tipo",
-            help="P11: 'orden' si el Stop real sigue vigente con el mercado cerrado; 'alerta' si es alerta de precio. Vacio conserva el ledger (alerta por defecto).",
-        ),
-    ] = "",
 ) -> None:
     """Ficha por posicion abierta con la mayor cantidad de campos posible (tipo Finviz).
 
@@ -322,7 +284,7 @@ def stats(
         raise typer.Exit(code=1) from exc
 
     today = dt.date.today()
-    _, path, json_path = _collect_and_save_stats(
+    stats_report, path, json_path = _collect_and_save_stats(
         model,
         report_path,
         strategy,
@@ -334,11 +296,10 @@ def stats(
         show_context=incluir_contexto,
         config_dir=config_dir,
         write_json=write_json,
-        stop_kind=stop_tipo,
     )
-    typer.echo(path.read_text(encoding="utf-8").rstrip())
+    typer.echo(render_stats_summary(stats_report).rstrip())
     typer.echo("")
-    typer.echo(f"Informe escrito en {path}")
+    typer.echo(f"Informe completo escrito en {path}")
     if json_path is not None:
         typer.echo(f"Datos estructurados en {json_path}")
 
@@ -349,23 +310,6 @@ VIX_SYMBOL = "^VIX"
 #: Historia de calentamiento que se pide antes de ``--start``: la SMA200 mas el
 #: slope de 20 barras necesita ~220 sesiones; se piden dos anos por margen.
 BACKTEST_WARMUP_DAYS = 730
-
-
-@dataclass(frozen=True, slots=True)
-class _Market:
-    """Contexto de mercado ya resuelto: config, provider, frames y snapshot."""
-
-    strategy: StrategyConfig
-    broker: BrokerConfig
-    universe: tuple[str, ...]
-    themes: ThemesConfig
-    calendar: SessionCalendar
-    provider: YahooDataProvider
-    today: dt.date
-    frames: dict[str, IndicatorFrame]
-    snapshot: MarketSnapshot
-    missing: list[str]
-
 
 
 def _analyst_notes(path: Path, today: dt.date) -> str:
@@ -382,7 +326,9 @@ def _analyst_notes(path: Path, today: dt.date) -> str:
     head = lines[0].strip() if lines else ""
     prefix = "Datos al:"
     if not head.startswith(prefix):
-        typer.secho(f"  aviso: {path.name} no empieza con 'Datos al: AAAA-MM-DD'; no se incluye", fg=typer.colors.YELLOW)
+        typer.secho(
+            f"  aviso: {path.name} no empieza con 'Datos al: AAAA-MM-DD'; no se incluye", fg=typer.colors.YELLOW
+        )
         return ""
     try:
         analysed = dt.date.fromisoformat(head[len(prefix) :].strip())
@@ -390,10 +336,41 @@ def _analyst_notes(path: Path, today: dt.date) -> str:
         typer.secho(f"  aviso: fecha invalida en {path.name}; no se incluye", fg=typer.colors.YELLOW)
         return ""
     if analysed != today:
-        typer.secho(f"  aviso: el analisis es de {analysed} y los datos de {today}; no se incluye", fg=typer.colors.YELLOW)
+        typer.secho(
+            f"  aviso: el analisis es de {analysed} y los datos de {today}; no se incluye", fg=typer.colors.YELLOW
+        )
         return f"_Analisis del validador no incluido: corresponde a datos al {analysed} y este review es al {today}._"
     body = "\n".join(lines[1:]).strip()
     return f"_Datos analizados al {analysed}._\n\n{body}" if body else ""
+
+
+def _update_journal(
+    config_dir: Path,
+    stats_report: StatsReport,
+    orders: Sequence[Order],
+    today: dt.date,
+    *,
+    persist: bool,
+) -> list[str]:
+    """Diario de decisiones: guarda la foto de hoy y devuelve lo ocurrido desde fotos previas (>= 5 sesiones)."""
+    v11 = stats_report.compliance.get("v11")
+    rows = v11.get("positions") if isinstance(v11, dict) else None
+    cfg = load_v11(config_dir / "v11.yaml")
+    if not isinstance(rows, list) or cfg is None:
+        return []
+    by_ticker = {order.ticker: order.rule for order in orders}
+    path = _ledger_path("diario_cierre.jsonl")
+    previous = load_journal(path)
+    prices = {str(r["ticker"]): float(r["price"]) for r in rows if isinstance(r, dict) and r.get("price")}
+    lines = [
+        f"{item['date']} {item['ticker']}: {item['ret_pct']:+.1f} % en {item['sessions']} ses.; "
+        f"orden {item['order'] or '-'}" + (" (bajo el stop de entonces)" if item["below_stop"] else "")
+        for item in decision_journal.outcomes(previous, prices, today)[-20:]
+    ]
+    if persist and v11_should_persist(today, cfg):
+        entries = decision_journal.make_entries(today, [r for r in rows if isinstance(r, dict)], by_ticker)
+        save_journal(path, decision_journal.merge(previous, entries))
+    return lines
 
 
 def _v11_stops(stats_report: StatsReport) -> dict[str, float]:
@@ -409,10 +386,9 @@ def _v11_stops(stats_report: StatsReport) -> dict[str, float]:
     }
 
 
-def _load_config(config_dir: Path) -> tuple[StrategyConfig, BrokerConfig, WatchlistConfig, ThemesConfig]:
+def _load_config(config_dir: Path) -> tuple[StrategyConfig, WatchlistConfig, ThemesConfig]:
     return (
         load_strategy(config_dir / "strategy.yaml"),
-        load_broker(config_dir / "broker.yaml"),
         load_watchlist(config_dir / "watchlist.yaml"),
         load_themes(config_dir / "themes.yaml"),
     )
@@ -453,70 +429,11 @@ def _resolve_universe(
     return universe.tickers, universe.themes, universe.origin
 
 
-def _build_market(
-    config_dir: Path,
-    cache_dir: Path | None,
-    offline: bool,
-    universe: tuple[str, ...],
-    themes: ThemesConfig,
-    held: list[str],
-    equity: float,
-    cash: float,
-    fx: float | None,
-) -> _Market:
-    """Carga strategy/broker, baja velas/earnings y arma el ``MarketSnapshot`` de hoy."""
-    strategy = load_strategy(config_dir / "strategy.yaml")
-    broker = load_broker(config_dir / "broker.yaml")
-    calendar = SessionCalendar.us()
-    provider = provider_from_project(cache_dir, offline=offline)
-    today = _last_closed_session(calendar, strategy.data.min_minutes_after_close)
-    symbols = list(dict.fromkeys([*universe, *held, strategy.regime.index, VIX_SYMBOL]))
-    series, missing = _collect_series(provider, symbols, today - dt.timedelta(days=BACKTEST_WARMUP_DAYS), today)
-    _warn_jumps(series)
-    frames: dict[str, IndicatorFrame] = {}
-    for name, bars in series.items():
-        frame = IndicatorFrame.build(bars, strategy)
-        if frame is not None:
-            frames[name] = frame
-    spy = series.get(strategy.regime.index)
-    spy_frame = frames.get(strategy.regime.index)
-    if spy is None or spy.is_empty or spy_frame is None:
-        raise DataUnavailable(f"sin velas de {strategy.regime.index}")
-    spy_features = spy_frame.features_at(spy_frame.last_index)
-    vix_series = series.get(VIX_SYMBOL)
-    earnings: dict[str, dt.date] = {}
-    for ticker in symbols:
-        try:
-            info = provider.earnings(ticker)
-        except (CacheError, DataUnavailable):
-            continue
-        if not info.is_missing and info.date is not None:
-            earnings[ticker] = info.date
-    snapshot = MarketSnapshot(
-        today=today,
-        series=series,
-        frames=frames,
-        equity_clp=equity,
-        cash_clp=cash,
-        fx=fx if fx is not None else (_live_fx(provider, today) or 1.0),
-        spy_close=spy_features.close if spy_features is not None else None,
-        spy_sma200=spy_features.sma200 if spy_features is not None else None,
-        vix=vix_series.last_close if vix_series is not None and not vix_series.is_empty else None,
-        earnings=earnings,
-        rs=relative_strength_percentiles(frames, strategy.gates.rs_lookback_days),
-    )
-    return _Market(strategy, broker, universe, themes, calendar, provider, today, frames, snapshot, missing)
-
-
-#: Formatos validos del comando ``review`` (ver ``--formato``).
-_REVIEW_FORMATS = frozenset({"informe", "detalle", "tabla", "acciones"})
-
-
 @app.command("review")
 def review(
     config_dir: Annotated[
         Path,
-        typer.Option("--config-dir", help="Directorio con strategy, broker, watchlist y themes."),
+        typer.Option("--config-dir", help="Directorio con strategy, v11, factors y themes."),
     ] = DEFAULT_CONFIG_DIR,
     portfolio: Annotated[
         Path | None,
@@ -528,42 +445,17 @@ def review(
     ] = None,
     offline: Annotated[
         bool,
-        typer.Option("--offline", help="Solo lee cache/bars; no toca la red."),
+        typer.Option("--offline", help="Solo lee cache; no toca la red ni escribe estado."),
     ] = False,
     out: Annotated[
         Path | None,
-        typer.Option("--out", help="Escribe la recomendacion a este archivo en vez de output/."),
+        typer.Option("--out", help="Escribe el review a este archivo en vez de output/."),
     ] = None,
-    web_search: Annotated[
-        bool,
-        typer.Option(
-            "--web-search/--no-web-search",
-            help="Deja que la IA busque en la web cuando lo considere necesario (por defecto si; --no-web-search la apaga).",
-        ),
-    ] = True,
-    formato: Annotated[
-        str,
-        typer.Option(
-            "--formato",
-            help="Formato del informe: informe (prompt v9), detalle, tabla o acciones (tabla unica).",
-        ),
-    ] = "informe",
-    refresh_contexto: Annotated[
-        bool,
-        typer.Option("--refresh-contexto", help="Regenera el contexto macro aunque ya exista el de hoy."),
-    ] = False,
-    incluir_contexto: Annotated[
-        bool,
-        typer.Option(
-            "--contexto/--sin-contexto",
-            help="Escribe el informe de stats con el contexto informativo completo (dividendos, desempeno, liquidez, insiders, materias primas). Por defecto si; --sin-contexto lo oculta. Mercado, mapas, ledger y factibilidad se muestran siempre.",
-        ),
-    ] = True,
     stop_tipo: Annotated[
         str,
         typer.Option(
             "--stop-tipo",
-            help="P11: 'orden' si el Stop real sigue vigente con el mercado cerrado; 'alerta' si es alerta de precio. Vacio conserva el ledger (alerta por defecto).",
+            help="'orden' si el stop es una orden real en XTB; 'alerta' (por defecto) si es alerta de precio.",
         ),
     ] = "",
     analisis: Annotated[
@@ -574,37 +466,16 @@ def review(
         ),
     ] = None,
 ) -> None:
-    """Funcion 1: genera ``stats`` y luego recomienda sobre tus posiciones.
+    """Review v11: corre ``stats`` y propone las ordenes por regla de la proxima sesion.
 
-    Primero escribe el informe de stats (``output/stats_<reporte>_<marca>.md``) y
-    reutiliza sus fundamentales, para no volver a pedir todo a Yahoo. Despues lee el
-    reporte, adopta las posiciones (stop inicial derivado de
-    ``legacy.max_loss_from_cost_pct`` si el broker no trae Sell Stop), corre las diez
-    reglas de salida de la seccion 5.7 --las mismas del motor de decisiones--
-    y dictamina por posicion: la regla de mayor precedencia o MANTENER. El informe v9
-    agrega ordenes de la proxima sesion, factibilidad del Paso 0b, calendario de
-    reduccion y decisiones de adopcion de heredadas 0/A/B. La IA pondera
-    la ficha completa de stats (todos los campos de la posicion), fundamentales,
-    proyecciones de analistas, noticias y contexto macro, y busca en la web cuando lo
-    considera necesario (por defecto; ``--no-web-search`` la apaga y ``--offline`` no
-    busca). Con ``llm.veto_only=false`` (por defecto) su veredicto mantener/vender entra
-    al motor como regla ``LLM_SELL``: la IA decide la direccion y la fraccion, el motor
-    fija el volumen, el stop y la meta; las reglas mecanicas conservan la precedencia.
-    Con ``veto_only=true`` la IA solo puede degradar (por ejemplo, tesis rota con
-    evidencia). No mira el universo ni propone entradas. Sale con 0 si no hay
-    nada que hacer, 2 si hay acciones y 3 si la IA falla (la recomendacion
-    determinista sale igual).
+    Las unicas ordenes del motor son las de la capa rigida de v11: stop duro tocado (vender 100 %) y
+    peso sobre el maximo (recortar). El resto son avisos o bloqueos de compras. Incluye el analisis
+    del validador si ``state/analisis_cierre.md`` es del ultimo cierre. Sale con 0 sin ordenes y con
+    2 si hay al menos una (no es un error).
     """
-    if formato not in _REVIEW_FORMATS:
-        typer.secho(
-            f"FALLA  formato desconocido: {formato!r} (usa informe, detalle, tabla o acciones)",
-            fg=typer.colors.RED,
-            err=True,
-        )
-        raise typer.Exit(code=1)
-
     try:
-        _, _, _, themes_file = _load_config(config_dir)
+        strategy = load_strategy(config_dir / "strategy.yaml")
+        themes = load_themes(config_dir / "themes.yaml")
     except ConfigError as exc:
         typer.secho(f"FALLA  config: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
@@ -619,250 +490,27 @@ def review(
         typer.secho(f"FALLA  {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
 
-    held = sorted({lot.ticker for lot in model.lots})
-    themes = themes_file
-    if held and not offline:
-        missing = [ticker for ticker in held if ticker not in themes_file.themes]
-        if missing:
-            sectors = sectors_from(missing)
-            if sectors:
-                themes = ThemesConfig(themes={**themes_file.themes, **sectors})
-
-    cash = model.cash_balance_clp
-    equity = cash + model.open_value_clp
-    try:
-        market = _build_market(config_dir, cache_dir, offline, (), themes, held, equity, cash, _implied_fx(model))
-    except ConfigError as exc:
-        typer.secho(f"FALLA  config: {exc}", fg=typer.colors.RED, err=True)
-        raise typer.Exit(code=1) from exc
-    except DataUnavailable as exc:
-        typer.secho(f"FALLA  {exc}", fg=typer.colors.RED, err=True)
-        raise typer.Exit(code=1) from exc
-
-    lots = _broker_lots(model)
-    book = adopt_positions(
-        reconcile_positions(lots, {}).positions,
-        market.frames,
-        market.strategy,
-        market.calendar,
-        market.today,
-    )
-    # Funcion 1 = stats -> review: se genera el informe de stats primero y se
-    # reutilizan sus fundamentales; lo que falte se completa con el proveedor.
+    today = _last_closed_session(SessionCalendar.us(), strategy.data.min_minutes_after_close)
     stats_report, stats_md, _ = _collect_and_save_stats(
         model,
         report_path,
-        market.strategy,
+        strategy,
         themes.themes,
         cache_dir,
         offline,
-        market.today,
+        today,
         out_dir=out.parent if out is not None else None,
-        show_context=incluir_contexto,
+        show_context=True,
         config_dir=config_dir,
-        stop_kind=stop_tipo,
     )
     typer.echo(f"  stats escrito en {stats_md}")
-    fundamentals: dict[str, Fundamentals] = {}
-    if held:
-        stored = _stats_fundamentals(stats_report)
-        fundamentals = {ticker: stored[ticker] for ticker in held if ticker in stored}
-    pending = [ticker for ticker in held if ticker not in fundamentals]
-    if pending:
-        fprovider = fundamentals_provider_from_project(cache_dir, offline=offline)
-        fundamentals.update(fprovider.get_many(pending, today=market.today))
-    # v11: el stop duro del ledger (solo sube) manda sobre el 18 % de la adopcion v10, y el
-    # tope de tema deja de vender (solo avisa y bloquea compras).
-    v11_stops = _v11_stops(stats_report)
-    forced_trims = not v11_stops
-    if v11_stops:
-        book = adopt_positions(
-            reconcile_positions(lots, {}).positions,
-            market.frames,
-            market.strategy,
-            market.calendar,
-            market.today,
-            stop_overrides=v11_stops,
-        )
-    recon = reconcile_positions(lots, book)
-    state = PortfolioState(
-        equity_clp=equity,
-        cash_clp=cash,
-        positions=position_exposures(book, market.snapshot, themes),
-    )
-    plan = decide(
-        market.snapshot,
-        state,
-        book,
-        market.strategy,
-        market.broker,
-        market.calendar,
-        themes,
-        universe=(),
-        forced_trims=forced_trims,
-    )
-    reviews: list[LLMReview] = []
-    macro: LLMReview | None = None
-    llm_failed = False
-    # La segunda opinion de la IA es obligatoria en este comando (ya no hay --llm).
-    wants_search = web_search and not offline
-    client = (
-        client_from_env(web_search=wants_search, max_searches=market.strategy.llm.max_searches_per_ticker)
-        if market.strategy.llm.enabled
-        else None
-    )
-    if not market.strategy.llm.enabled:
-        typer.secho("  IA desactivada (llm.enabled: false): revision determinista", fg=typer.colors.YELLOW)
-    elif wants_search and search_from_env() is None:
-        typer.secho(
-            "  aviso: sin TAVILY_API_KEY; la IA corre sin busqueda web",
-            fg=typer.colors.YELLOW,
-        )
-    if client is None:
-        typer.secho(
-            "  aviso: sin clave del LLM (SWING_LLM_API_KEY o .secrets/llm_api_key.txt)",
-            fg=typer.colors.YELLOW,
-        )
-    else:
-        out_dir = out.parent if out is not None else _output_dir()
-        macro = _macro_brief(client, market.today, out_dir, refresh=refresh_contexto)
-        if macro is None:
-            typer.secho(
-                "  aviso: sin contexto macro de la IA; se usa el contexto determinista",
-                fg=typer.colors.YELLOW,
-            )
-        contexto = macro.fundamento if macro is not None and macro.fundamento else ""
-        reviews, failed = _review_positions(
-            client,
-            plan,
-            themes,
-            market.today,
-            contexto,
-            fundamentals,
-            snapshot=market.snapshot,
-            calendar=market.calendar,
-            blackout=market.strategy.gates.earnings_entry_blackout_sessions,
-            stats=stats_report,
-            max_workers=market.strategy.llm.review_parallelism,
-        )
-        if failed:
-            llm_failed = True
-            typer.secho(
-                f"  aviso LLM: sin opinion para {', '.join(failed)} (fallo de la IA tras reintentos); "
-                "la recomendacion determinista sigue",
-                fg=typer.colors.YELLOW,
-            )
-        _echo_llm_usage(client)
 
-    # Datos macro deterministas para la cabecera (no dependen de la IA).
-    macro_data: dict[str, str] = {"regimen": plan.regime.value}
-    if market.snapshot.vix is not None:
-        macro_data["VIX"] = f"{market.snapshot.vix:.2f}"
-    macro_data.update(_macro_data(market.provider, market.today))
-
-    # La IA decide (veto_only=false) o solo degrada (veto_only=true). En ambos
-    # casos una tesis rota con evidencia entra al motor como THESIS_EXIT. Con
-    # veto_only=false, ademas, la accion de venta de la IA entra como LLM_SELL:
-    # la IA fija la direccion y la fraccion, el motor calcula el volumen, el stop
-    # y la meta, y las reglas mecanicas conservan la precedencia.
-    thesis_broken = {
-        review.ticker: True
-        for review in reviews
-        if review.thesis_status is ThesisStatus.BROKEN and review.broken_is_confirmed(market.today)
-    }
-    llm_sell: dict[str, float] = {}
-    if not market.strategy.llm.veto_only:
-        llm_sell = {
-            review.ticker: fraction
-            for review in reviews
-            if review.context is ReviewContext.POSITION_REVIEW and (fraction := review.sell_intent()) > 0.0
-        }
-    if thesis_broken or llm_sell:
-        plan = decide(
-            market.snapshot,
-            state,
-            book,
-            market.strategy,
-            market.broker,
-            market.calendar,
-            themes,
-            universe=(),
-            thesis_broken=thesis_broken,
-            llm_sell=llm_sell,
-            forced_trims=forced_trims,
-        )
-
-    if formato == "tabla":
-        informe = render_table(
-            plan,
-            account=model.account,
-            fx=market.snapshot.fx,
-            today=market.today,
-            reviews=reviews,
-            earnings=market.snapshot.earnings,
-            macro=macro,
-            macro_data=macro_data,
-        )
-    elif formato == "detalle":
-        informe = render_review(
-            plan,
-            account=model.account,
-            fx=market.snapshot.fx,
-            today=market.today,
-            reviews=reviews,
-            macro=macro,
-            macro_data=macro_data,
-        )
-    else:
-        prices: dict[str, float] = {ticker: trade_state.close for ticker, trade_state in book.items()}
-        axes_by_ticker: dict[str, AxisRatings] = {}
-        for ticker, fundamental in fundamentals.items():
-            price = prices.get(ticker)
-            if fundamental.is_empty or price is None or price <= 0.0:
-                continue
-            score = score_fundamentals(fundamental, price, market.strategy.fundamentals)
-            axes_by_ticker[ticker] = rate_axes(score, market.strategy.fundamentals.axes)
-        review_policy = market.strategy.review
-        registry = (
-            (out.parent / review_policy.registry_name)
-            if review_policy is not None and out is not None
-            else _registry_path(review_policy.registry_name)
-            if review_policy is not None
-            else None
-        )
-        previous: dict[str, DecisionRecord] = {}
-        if registry is not None:
-            previous = _latest_by_ticker(_load_history(registry), before=market.today.isoformat())
-        position_max_pct = (
-            market.strategy.briefing.position_max_pct if market.strategy.briefing is not None else None
-        )
-        report = build_review_report(
-            plan,
-            stats_report,
-            axes_by_ticker=axes_by_ticker,
-            reviews=reviews,
-            macro=macro,
-            macro_data=macro_data,
-            review=review_policy,
-            previous=previous,
-            regime_low=plan.regime is not RegimeState.FULL,
-            position_max_pct=position_max_pct,
-        )
-        # La narrativa de cartera solo alimenta la seccion 1 del informe; la tabla de
-        # acciones no la usa y omitirla evita una llamada al LLM.
-        if formato == "informe" and client is not None:
-            narrative = _portfolio_narrative(client, review_narrative_facts(report), market.today)
-            if narrative is not None:
-                report = replace(report, narrative=narrative)
-        if formato == "informe":
-            notes = _analyst_notes(analisis or _ledger_path("analisis_cierre.md"), market.today)
-            if notes:
-                report = replace(report, analyst_notes=notes)
-        informe = render_action_table(report) if formato == "acciones" else render_review_report(report)
-        if registry is not None and report.records:
-            _append_records(registry, report.records)
-    for issue in recon.issues:
-        typer.secho(f"  {issue.kind.value}: {issue.detail}", fg=typer.colors.YELLOW)
+    v11 = stats_report.compliance.get("v11")
+    rows = v11.get("positions") if isinstance(v11, dict) else None
+    orders = build_orders([r for r in rows if isinstance(r, dict)], stats_report.rows) if isinstance(rows, list) else []
+    journal_lines = _update_journal(config_dir, stats_report, orders, today, persist=not offline)
+    notes = _analyst_notes(analisis or _ledger_path("analisis_cierre.md"), today)
+    informe = render_review(stats_report, orders, analyst_notes=notes, stop_kind=stop_tipo, journal_lines=journal_lines)
 
     target = out if out is not None else _review_path(report_path, dt.datetime.now())
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -870,10 +518,14 @@ def review(
     if out is None:
         _prune_outputs(target.parent, keep=(target,))
     typer.echo(f"Recomendacion escrita en {target}")
-    typer.echo(informe.rstrip())
-    if llm_failed:
-        raise typer.Exit(code=3)
-    if any(judgment.has_action for judgment in plan.exits) or plan.cap_trims:
+    for order in orders:
+        shares = f"{order.shares:,.4f} acciones" if order.shares is not None else "-"
+        typer.echo(f"  {order.ticker}: {order.action} ({shares}) - {order.rule}")
+    if not orders:
+        typer.echo("  sin ordenes por regla")
+    for line in journal_lines:
+        typer.echo(f"  diario: {line}")
+    if orders:
         raise typer.Exit(code=2)
 
 
@@ -909,16 +561,15 @@ def screen(
     ] = None,
     portfolio: Annotated[
         Path | None,
-        typer.Option("--portfolio", help="Export de XTB para no proponer lo que ya tenes. Por defecto el mas nuevo de posiciones/."),
+        typer.Option(
+            "--portfolio",
+            help="Export de XTB para no proponer lo que ya tenes. Por defecto el mas nuevo de posiciones/.",
+        ),
     ] = None,
     min_score: Annotated[
         float | None,
         typer.Option("--min-score", help="Score compuesto minimo (0-100). Por defecto strategy.screener."),
     ] = None,
-    web_search: Annotated[
-        bool,
-        typer.Option("--web-search", help="Pide la tesis con busqueda web (si hay TAVILY_API_KEY)."),
-    ] = False,
 ) -> None:
     """Recomendador de acciones (funcion 2): tecnico + fundamentales + proyecciones.
 
@@ -927,19 +578,15 @@ def screen(
     **fundamentales y proyecciones** de analistas (yfinance, cacheados en
     `cache/fundamentals/` con TTL) y ordena por **score compuesto** (configurable en
     `fundamentals:` y `screener:` de `strategy.yaml`); deja los mejores en
-    `state/candidates.json`. Siempre agrega la tesis de compra de la IA (`BUY/WATCH`)
-    por candidato. El ranking se escribe antes de la IA y la tesis se anexa despues; la
-    fase de tesis esta acotada por `llm.screen_budget_s` (los que falten quedan sin
-    veredicto en vez de alargar la corrida). Con el export de XTB (``--portfolio`` o el
+    `state/candidates.json`. No usa IA externa: la tesis de compra la escribe Claude Code en la
+    sesion (skill `revision-cierre`). Con el export de XTB (``--portfolio`` o el
     mas nuevo de ``posiciones/``) no propone lo que ya tenes y avisa si un candidato cae
     en un tema ya sobre ``risk.max_theme_pct``. Escribe el informe legible en
     ``output/screen_<fecha>_<hora>.md`` (o ``--md-out``) y los candidatos en
     ``state/candidates.json`` (o ``--out``).
     """
     # La tesis de compra de la IA es obligatoria en este comando (ya no hay --llm).
-    _run_screener(
-        config_dir, cache_dir, offline, top, breadth, out, min_score, True, web_search, portfolio, md_out
-    )
+    _run_screener(config_dir, cache_dir, offline, top, breadth, out, min_score, portfolio, md_out)
 
 
 def _held_and_theme_pct(
@@ -983,14 +630,12 @@ def _run_screener(
     breadth: str,
     out: Path | None,
     min_score: float | None,
-    llm: bool,
-    web_search: bool,
     portfolio: Path | None = None,
     md_out: Path | None = None,
 ) -> None:
     """Implementacion del recomendador de acciones (``screen``)."""
     try:
-        strategy, _, watchlist, themes_file = _load_config(config_dir)
+        strategy, watchlist, themes_file = _load_config(config_dir)
     except ConfigError as exc:
         typer.secho(f"FALLA  config: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
@@ -1038,9 +683,18 @@ def _run_screener(
     # la fuente viva, una fecha ausente es un hueco y la puerta G6 rechaza como el
     # motor; sin red no se puede saber y el informe declara ``-``.
     source_available = not offline
+    # R11: un ticker que salio por stop duro espera ``reentry_cooldown_sessions`` antes de volver.
+    reentry_wait: dict[str, int] = {}
+    v11_cfg = load_v11(config_dir / "v11.yaml")
+    if v11_cfg is not None:
+        reentry_wait = v11_reentry_blocked(load_v11_closed(_ledger_path("v11_ledger.json")), today, v11_cfg)
+        for ticker, left in sorted(reentry_wait.items()):
+            typer.secho(f"R11: {ticker} salio por stop; faltan {left} sesiones para volver", fg=typer.colors.BLUE)
     for candidate in result.candidates:
         if len(candidates) >= limit:
             break
+        if candidate.ticker in reentry_wait or to_yahoo_symbol(candidate.ticker) in reentry_wait:
+            continue
         if strategy.screener.exclude_held and to_yahoo_symbol(candidate.ticker) in held:
             held_out.append(candidate.ticker)
             continue
@@ -1104,12 +758,13 @@ def _run_screener(
             f"  fuera por tope de {max_per_theme} candidato(s) por tema: {', '.join(theme_capped)}",
             fg=typer.colors.YELLOW,
         )
-    over_cap = {theme: pct for theme, pct in theme_pct.items() if pct > strategy.risk.max_theme_pct}
+    max_theme = v11_cfg.max_theme_pct if v11_cfg is not None else 25.0
+    over_cap = {theme: pct for theme, pct in theme_pct.items() if pct > max_theme}
     if over_cap and candidates:
         temas = ", ".join(f"{theme} {pct:.1f} %" for theme, pct in sorted(over_cap.items(), key=lambda kv: -kv[1]))
         flagged = [c.ticker for c in candidates if c.theme in over_cap]
         typer.secho(
-            f"  aviso: tema(s) sobre el tope {strategy.risk.max_theme_pct:.0f} %: {temas}"
+            f"  aviso: tema(s) sobre el tope {max_theme:.0f} %: {temas}"
             + (f"; candidatos en esos temas: {', '.join(flagged)}" if flagged else ""),
             fg=typer.colors.YELLOW,
         )
@@ -1140,11 +795,7 @@ def _run_screener(
         "earnings_blackout_sessions": blackout,
     }
     previous_rows = _candidate_rows(path)
-    # El ranking determinista se escribe ANTES de la IA. La tesis puede tardar o
-    # fallar, y no debe llevarse por delante el trabajo ya hecho: una corrida real
-    # de 10 minutos se perdio porque el archivo se escribia al final del bloque de IA.
-    pending = {candidate.ticker: "pending" for candidate in candidates}
-    initial_payload = _candidate_payload(candidates, earnings, to_earnings, {}, pending)
+    initial_payload = _candidate_payload(candidates, earnings, to_earnings)
     diff = _diff_candidates(previous_rows, initial_payload)
     meta = _candidate_meta(
         generated_at=generated_at,
@@ -1155,76 +806,9 @@ def _run_screener(
         config_dir=config_dir,
         diff=diff,
     )
-    _write_candidates(path, initial_payload, {**meta, "thesis": _thesis_summary(pending)})
+    _write_candidates(path, initial_payload, meta)
     typer.echo(f"Candidatos escritos en {path}")
     _echo_diff(diff)
-
-    reviews: dict[str, LLMReview] = {}
-    skipped: tuple[str, ...] = ()
-    thesis_status: dict[str, str]
-    if llm and candidates:
-        client = (
-            client_from_env(web_search=web_search, max_searches=strategy.llm.max_searches_per_ticker)
-            if strategy.llm.enabled
-            else None
-        )
-        if client is None:
-            thesis_status = {c.ticker: "no_key" for c in candidates}
-            typer.secho("  aviso: sin clave del LLM; la tesis de compra se omite", fg=typer.colors.YELLOW)
-        else:
-            if web_search and search_from_env() is None:
-                typer.secho("  aviso: sin TAVILY_API_KEY; la IA corre sin busqueda web", fg=typer.colors.YELLOW)
-            macro = _macro_brief(client, today, _output_dir())
-            technical = {
-                c.ticker: {
-                    **_technical_facts(frames[c.ticker]),
-                    **_earnings_facts(earnings.get(c.ticker), to_earnings.get(c.ticker), blackout),
-                }
-                for c in candidates
-            }
-            reviews, skipped = _review_candidates(
-                client,
-                candidates,
-                fundamentals,
-                today,
-                technical=technical,
-                macro_context=macro.fundamento if macro is not None else "",
-                budget_s=strategy.llm.screen_budget_s,
-            )
-            thesis_status = {
-                c.ticker: "ok" if c.ticker in reviews else "skipped" if c.ticker in skipped else "failed"
-                for c in candidates
-            }
-            typer.echo("")
-            for candidate in candidates:
-                review = reviews.get(candidate.ticker)
-                if review is not None:
-                    typer.echo(
-                        f"**{candidate.ticker}** -> {review.verdict.value} ({review.confidence.value}): {review.fundamento}"
-                    )
-            if skipped:
-                typer.secho(
-                    f"  aviso: presupuesto de tesis agotado ({strategy.llm.screen_budget_s:.0f}s); "
-                    f"{len(skipped)} candidato(s) sin tesis: {', '.join(skipped)}",
-                    fg=typer.colors.YELLOW,
-                )
-            _echo_llm_usage(client)
-    else:
-        thesis_status = {c.ticker: "disabled" for c in candidates}
-
-    # La tesis se anexa sobre el archivo ya escrito, sin volver a calcular el ranking.
-    final_payload = _candidate_payload(candidates, earnings, to_earnings, reviews, thesis_status)
-    final_meta = {**meta, "thesis": _thesis_summary(thesis_status)}
-    _write_candidates(path, final_payload, final_meta)
-    if reviews:
-        typer.echo(f"Tesis de la IA anexada en {path}")
-    summary = _thesis_summary(thesis_status)
-    if summary:
-        typer.echo(
-            "Tesis: "
-            + ", ".join(f"{count} {status}" for status, count in sorted(summary.items()))
-            + "."
-        )
 
     config_hash = meta.get("config_hash")
     screen_report = ScreenReport(
@@ -1242,8 +826,6 @@ def _run_screener(
         candidates=candidates,
         earnings=earnings,
         sessions_to_earnings=to_earnings,
-        reviews=reviews,
-        thesis_status=thesis_status,
         rejected=result.rejected,
         in_blackout=in_blackout,
         no_date=no_date,
@@ -1265,17 +847,8 @@ def _candidate_payload(
     candidates: Sequence[DiscoveredCandidate],
     earnings: Mapping[str, dt.date],
     to_earnings: Mapping[str, int | None],
-    reviews: Mapping[str, LLMReview],
-    thesis_status: Mapping[str, str] | None = None,
 ) -> list[dict[str, object]]:
-    """Filas de ``candidates.json``. Con ``reviews`` vacio el veredicto queda en ``None``.
-
-    Separar el ranking (determinista) de la tesis (IA) permite escribir el primero en
-    cuanto esta listo y anexar la segunda cuando llega. ``thesis_status`` distingue
-    ``ok`` de ``skipped`` (presupuesto), ``failed`` (error de la IA), ``no_key`` y
-    ``disabled``.
-    """
-    statuses = thesis_status or {}
+    """Filas de ``candidates.json`` (ranking determinista; la tesis la escribe Claude Code)."""
     return [
         {
             "ticker": c.ticker,
@@ -1297,7 +870,6 @@ def _candidate_payload(
             "atr_pct": round(c.atr_pct, 2),
             "earnings_date": earnings[c.ticker].isoformat() if c.ticker in earnings else None,
             "earnings_sessions": to_earnings.get(c.ticker),
-            **_review_fields(reviews.get(c.ticker), statuses.get(c.ticker, "pending")),
         }
         for c in candidates
     ]
@@ -1424,9 +996,30 @@ def _echo_llm_usage(client: object) -> None:
             typer.echo(f"  {text}")
 
 
+_NOISY_WARNINGS = ("utcnow", "no default style")
+
+
+def _silence_noisy_warnings() -> None:
+    """Descarta avisos de yfinance/pandas/openpyxl que no accionan nada.
+
+    Un filtro de ``warnings`` no alcanza: yfinance vuelve a activar sus avisos despues y el
+    nuestro queda detras. Se intercepta ``showwarning``, que corre siempre al final.
+    """
+    previous = warnings.showwarning
+
+    def quiet(message, category, filename, lineno, file=None, line=None):  # type: ignore[no-untyped-def]
+        if any(token in str(message) for token in _NOISY_WARNINGS):
+            return None
+        return previous(message, category, filename, lineno, file, line)
+
+    warnings.showwarning = quiet
+
+
 def main() -> None:
     """Punto de entrada declarado en ``pyproject.toml``."""
     _force_utf8_stdout()
+    # Avisos de librerias que no accionan nada y tapan la salida (yfinance/pandas/openpyxl).
+    _silence_noisy_warnings()
     try:
         app()
     except KeyboardInterrupt:

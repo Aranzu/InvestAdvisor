@@ -446,9 +446,7 @@ def provider_from_project(cache_dir: Path | None = None, *, offline: bool = Fals
     """
     root = cache_dir if cache_dir is not None else Path(__file__).resolve().parents[3] / "cache" / "bars"
     if offline:
-        return YahooDataProvider(
-            BarsCache(root), bars_fetcher=_offline_bars, quote_fetcher=_offline_quotes
-        )
+        return YahooDataProvider(BarsCache(root), bars_fetcher=_offline_bars, quote_fetcher=_offline_quotes)
     return YahooDataProvider(BarsCache(root), bars_fetcher=_yfinance_bars)
 
 

@@ -22,7 +22,6 @@ from swing.adapters.finviz import InsiderTrade
 from swing.adapters.tradingeconomics import TeCommodity
 from swing.core.fundamentals import Fundamentals
 from swing.core.market import Bar, PriceSeries
-from swing.core.market_context import MarketInstrument
 from swing.core.stats import PositionStats, StatsReport, all_field_keys
 from swing.services.stats import (
     _change_pct,
@@ -222,9 +221,6 @@ def test_limitations_declara_la_serie_congelada() -> None:
     assert "NVDA" in joined
 
 
-
-
-
 def test_enrich_panel_solo_calcula_pesos() -> None:
     row = PositionStats(
         ticker="AAA",
@@ -247,14 +243,14 @@ def test_portfolio_panel_patrimonio_caja_y_temas() -> None:
         PositionStats(ticker="B", context={"theme": "IA", "value_clp": 200_000.0}, fields={}),
     ]
     analysis = SimpleNamespace(equity_clp=600_000.0, cash_clp=100_000.0)
-    panel = _portfolio_panel(rows, analysis=analysis, invested_clp=500_000.0, strategy=STRATEGY)  # type: ignore[arg-type]
+    panel = _portfolio_panel(rows, analysis=analysis, invested_clp=500_000.0, max_theme_pct=25.0)  # type: ignore[arg-type]
     assert panel["patrimonio_clp"] == pytest.approx(600_000.0)
     assert panel["cash_pct"] == pytest.approx(100_000.0 / 600_000.0 * 100.0)
     assert panel["invested_pct"] == pytest.approx(500_000.0 / 600_000.0 * 100.0)
     themes = panel["themes"]
     assert isinstance(themes, dict)
     assert themes["semiconductors"] == pytest.approx(50.0)
-    assert panel["max_theme_pct"] == STRATEGY.risk.max_theme_pct
+    assert panel["max_theme_pct"] == 25.0
     # El panel viejo publicaba clusters; ahora el peso vive en los mapas de tema.
     assert "clusters" not in panel
     aggregate = panel["aggregate_theme_pcts"]
@@ -269,7 +265,7 @@ def test_portfolio_panel_agrega_tema_semiconductores_sin_duplicar() -> None:
         PositionStats(ticker="UBER", context={"theme": "Technology", "value_clp": 100_000.0}, fields={}),
     ]
     analysis = SimpleNamespace(equity_clp=200_000.0, cash_clp=0.0)
-    panel = _portfolio_panel(rows, analysis=analysis, invested_clp=200_000.0, strategy=STRATEGY)  # type: ignore[arg-type]
+    panel = _portfolio_panel(rows, analysis=analysis, invested_clp=200_000.0, max_theme_pct=25.0)  # type: ignore[arg-type]
     aggregate = panel["aggregate_theme_pcts"]
     assert isinstance(aggregate, dict)
     assert aggregate["semiconductores y equipos"] == pytest.approx(100.0)
@@ -321,11 +317,6 @@ def test_market_context_usa_la_ventana_corta_de_usdclp_y_arma_el_regimen() -> No
     regime = _market_regime(market, STRATEGY)
     assert regime is not None
     assert regime.level in {"bajo", "medio", "alto", "sin dato"}
-
-
-def test_market_regime_sin_politica_es_none() -> None:
-    strategy = STRATEGY.model_copy(update={"briefing": None})
-    assert _market_regime((MarketInstrument(symbol="^VIX", label="VIX", price=18.0),), strategy) is None
 
 
 def _series_of(count: int, price: float) -> PriceSeries:

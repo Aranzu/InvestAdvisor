@@ -21,18 +21,7 @@ from dataclasses import dataclass, field, replace
 
 from swing.core.calendar import SessionCalendar
 from swing.core.dataquality import sessions_to_earnings
-from swing.core.models import Rejected, StrategyConfig
-from swing.core.portfolio import (
-    CapTrim,
-    PortfolioLimits,
-    PortfolioState,
-    PositionExposure,
-    compute_heat,
-    plan_cap_trims,
-    theme_weights,
-    usable_cash_clp,
-)
-from swing.core.reasons import Action, Reason
+from swing.core.models import StrategyConfig
 from swing.core.report import (
     BookPosition,
     ClosedStats,
@@ -131,15 +120,6 @@ class PositionView:
 
 
 @dataclass(frozen=True, slots=True)
-class SuggestedAction:
-    """Una accion sugerida, con su codigo del spec y el motivo completo."""
-
-    action: Action
-    ticker: str
-    detail: str
-
-
-@dataclass(frozen=True, slots=True)
 class Analysis:
     account: str
     generated_at: dt.datetime
@@ -159,15 +139,6 @@ class Analysis:
     closed: ClosedStats
     positions: tuple[PositionView, ...]
     theme_weights_pct: dict[str, float]
-    findings: tuple[Rejected, ...]
-    actions: tuple[SuggestedAction, ...]
-    trims: tuple[CapTrim, ...]
-    notes: tuple[str, ...]
-    limitations: tuple[str, ...]
-
-    @property
-    def has_findings(self) -> bool:
-        return bool(self.findings)
 
 
 def _report_fx(report: PositionReport) -> float | None:
@@ -248,7 +219,6 @@ def analyze(
     strategy: StrategyConfig,
     themes: Mapping[str, str],
     *,
-    rs: Mapping[str, float] | None = None,
     sectors: Mapping[str, str] | None = None,
 ) -> Analysis:
     """Evalua el reporte contra la configuracion y devuelve el analisis completo."""
@@ -268,14 +238,10 @@ def analyze(
     pl_sum = 0.0
     price_effect_sum = 0.0
     fx_effect_sum = 0.0
-    unknown_earnings: list[str] = []
-    no_price: list[str] = []
 
     for position in book:
         quote = market.quotes.get(position.ticker, Quote(None, "sin dato", None, False))
         value, pl, price_effect, fx_effect, price, price_source = _valuar(position, quote, fx)
-        if price_source == "sin dato" and quote.price_source == "sin dato":
-            no_price.append(position.ticker)
         sessions_open = calendar.sessions_between(position.open_date, market.today)
         earnings_sessions = (
             sessions_to_earnings(calendar, market.today, quote.earnings_date) if quote.earnings_known else None
@@ -309,8 +275,6 @@ def analyze(
         pl_sum += pl
         price_effect_sum += price_effect
         fx_effect_sum += fx_effect
-        if not quote.earnings_known:
-            unknown_earnings.append(position.ticker)
 
     equity = cash + value_sum
     views = [
@@ -323,36 +287,10 @@ def analyze(
         for view in views
     ]
 
-    # Todo lo que sigue mira el mundo con los mismos ojos que el motor.
-    limits = PortfolioLimits.from_config(strategy.risk)
-    exposures = tuple(
-        PositionExposure(
-            ticker=view.ticker,
-            theme=view.theme,
-            cost_clp=view.cost_clp,
-            stop_clp=view.stop_usd * fx if (view.stop_usd is not None and fx is not None) else 0.0,
-            volume=view.volume,
-            rs_percentile=rs.get(view.ticker) if rs else None,
-        )
-        for view in views
-    )
-    state = PortfolioState(equity_clp=equity, cash_clp=cash, positions=exposures)
-    weights = theme_weights(state)
-    trims = plan_cap_trims(state, limits)
-
-    findings = _findings(views, weights, state, limits, strategy)
-    actions = _actions(views, findings, trims, strategy, limits, weights)
-    limitations = list(_limitations(views, unknown_earnings, no_price, weights, rs, state, limits))
-    if fx is None:
-        limitations.insert(0, "sin FX convertible a CLP en el reporte: posiciones valuadas al valor reportado")
-    notes = _notes(weights, fx_effect_sum, pl_sum, cash, equity)
-
-    # Veredicto de hoy por posicion (mantener / editar stop / vender): se deriva
-    # de las acciones ya ordenadas por precedencia, no se inventa una recomendacion.
-    verdict = _verdicts(views, actions)
-    positions = tuple(
-        replace(view, verdict=verdict[view.ticker][0], verdict_reason=verdict[view.ticker][1]) for view in views
-    )
+    weights: dict[str, float] = {}
+    for view in views:
+        weights[view.theme] = weights.get(view.theme, 0.0) + view.weight_pct
+    positions = tuple(views)
 
     return Analysis(
         account=report.account,
@@ -373,11 +311,6 @@ def analyze(
         closed=stats,
         positions=positions,
         theme_weights_pct=weights,
-        findings=tuple(findings),
-        actions=tuple(actions),
-        trims=trims,
-        notes=tuple(notes),
-        limitations=tuple(limitations),
     )
 
 
@@ -385,231 +318,3 @@ def _weight_pct(value_clp: float, equity_clp: float) -> float:
     if equity_clp <= 0.0:
         return 0.0
     return value_clp / equity_clp * 100.0
-
-
-def _findings(
-    views: list[PositionView],
-    weights: dict[str, float],
-    state: PortfolioState,
-    limits: PortfolioLimits,
-    strategy: StrategyConfig,
-) -> list[Rejected]:
-    findings: list[Rejected] = []
-    if not state.is_equity_usable:
-        return findings
-    stop_missing = 0
-    for view in views:
-        if view.stop_usd is None:
-            stop_missing += 1
-            findings.append(
-                Rejected(
-                    reason=Reason.STOP_MISSING,
-                    detail=f"{view.ticker}: el reporte no trae Sell Stop; riesgo sin tope",
-                )
-            )
-        if view.sessions_open >= strategy.exits.max_hold_days:
-            findings.append(
-                Rejected(
-                    reason=Reason.MAX_HOLD,
-                    detail=(
-                        f"{view.ticker}: {view.sessions_open} sesiones abiertas, tope {strategy.exits.max_hold_days}"
-                    ),
-                )
-            )
-        if view.earnings_sessions is not None and view.earnings_sessions <= strategy.exits.earnings.lead_sessions:
-            findings.append(
-                Rejected(
-                    reason=Reason.EARNINGS_DERISK,
-                    detail=(
-                        f"{view.ticker}: earnings {view.earnings_date} en "
-                        f"{view.earnings_sessions} sesiones (lead {strategy.exits.earnings.lead_sessions})"
-                    ),
-                )
-            )
-        if view.weight_pct > limits.max_position_pct:
-            findings.append(
-                Rejected(
-                    reason=Reason.POSITION_LIMIT,
-                    detail=f"{view.ticker}: {view.weight_pct:.1f} % del equity, tope {limits.max_position_pct:.0f} %",
-                )
-            )
-    for theme, pct in sorted(weights.items()):
-        if pct > limits.max_theme_pct:
-            findings.append(
-                Rejected(
-                    reason=Reason.THEME_LIMIT,
-                    detail=f"tema {theme}: {pct:.1f} %, tope {limits.max_theme_pct:.0f} %",
-                )
-            )
-    if len(views) >= limits.max_open_trades:
-        findings.append(
-            Rejected(
-                reason=Reason.MAX_OPEN_TRADES,
-                detail=f"{len(views)} posiciones abiertas, tope {limits.max_open_trades}",
-            )
-        )
-    if usable_cash_clp(state, limits) <= 0.0:
-        findings.append(
-            Rejected(
-                reason=Reason.CASH_BUFFER,
-                detail=f"caja {state.cash_clp:,.0f} CLP sin margen sobre el colchon de {limits.cash_buffer_pct:.0f} %",
-            )
-        )
-    if stop_missing == 0:
-        heat = compute_heat(state, limits)
-        if heat.heat_pct >= limits.max_heat_pct:
-            findings.append(
-                Rejected(
-                    reason=Reason.HEAT_LIMIT,
-                    detail=f"heat {heat.heat_pct:.2f} %, tope {limits.max_heat_pct:.0f} %",
-                )
-            )
-    return findings
-
-
-ACTION_PRIORITY = {Reason.STOP_MISSING: 1, Reason.EARNINGS_DERISK: 2, Reason.MAX_HOLD: 3, Reason.POSITION_LIMIT: 4}
-
-
-def _actions(
-    views: list[PositionView],
-    findings: list[Rejected],
-    trims: tuple[CapTrim, ...],
-    strategy: StrategyConfig,
-    limits: PortfolioLimits,
-    weights: dict[str, float],
-) -> list[SuggestedAction]:
-    """Acciones concretas, en orden de precedencia de la seccion 5.7.
-
-    No todo hallazgo genera accion: ``MAX_OPEN_TRADES`` y ``CASH_BUFFER`` avisan
-    que hoy no se abre nada nuevo, que es la ausencia de accion. ``THEME_LIMIT``
-    entre tope y tope+5 pp bloquea entradas (sin accion de venta); por encima de
-    tope+5 pp lo resuelve el ``CAP_TRIM``.
-    """
-    by_ticker = {view.ticker: view for view in views}
-    actions: list[SuggestedAction] = []
-    for finding in sorted(findings, key=lambda f: ACTION_PRIORITY.get(f.reason, 99)):
-        if finding.reason is Reason.STOP_MISSING:
-            ticker = finding.detail.split(":", 1)[0]
-            actions.append(
-                SuggestedAction(
-                    action=Action.EDIT_STOP,
-                    ticker=ticker,
-                    detail="colocar Sell Stop (no lo trae el reporte)",
-                )
-            )
-        elif finding.reason is Reason.EARNINGS_DERISK:
-            ticker = finding.detail.split(":", 1)[0]
-            date = by_ticker[ticker].earnings_date
-            actions.append(
-                SuggestedAction(
-                    action=Action.SELL,
-                    ticker=ticker,
-                    detail=(
-                        f"decidir derisk antes de earnings {date.isoformat() if date else '?'} "
-                        f"(lead {strategy.exits.earnings.lead_sessions} sesiones)"
-                    ),
-                )
-            )
-        elif finding.reason is Reason.MAX_HOLD:
-            ticker = finding.detail.split(":", 1)[0]
-            actions.append(
-                SuggestedAction(action=Action.SELL, ticker=ticker, detail=f"salir del remanente ({finding.detail})")
-            )
-        elif finding.reason is Reason.POSITION_LIMIT:
-            ticker = finding.detail.split(":", 1)[0]
-            actions.append(
-                SuggestedAction(
-                    action=Action.SELL,
-                    ticker=ticker,
-                    detail=f"bajar al tope de {limits.max_position_pct:.0f} % ({finding.detail})",
-                )
-            )
-    for trim in trims:
-        actions.append(SuggestedAction(action=Action.SELL, ticker=trim.ticker, detail=trim.detail))
-    return actions
-
-
-#: Veredictos posibles de una posicion esta corrida. ``VENDER`` gana sobre
-#: ``EDITAR STOP`` (si hay que vender, el stop no es la recomendacion principal),
-#: y ``MANTENER`` es el default honesto: sin accion no se inventa un motivo.
-def _verdicts(views: list[PositionView], actions: list[SuggestedAction]) -> dict[str, tuple[str, str]]:
-    """Veredicto por ticker a partir de las acciones ya ordenadas por precedencia."""
-    by_ticker: dict[str, list[SuggestedAction]] = {}
-    for action in actions:
-        by_ticker.setdefault(action.ticker, []).append(action)
-
-    verdicts: dict[str, tuple[str, str]] = {}
-    for ticker, group in by_ticker.items():
-        # Un CAP_TRIM sin fuerza relativa no es una venta: es un dato que falta.
-        blind = any("no se vende a ciegas" in action.detail for action in group)
-        real = [action for action in group if "no se vende a ciegas" not in action.detail]
-        sells = [action for action in real if action.action is Action.SELL]
-        edits = [action for action in real if action.action is Action.EDIT_STOP]
-        if sells:
-            detail = f"vender - {sells[0].detail}"
-            if edits:
-                detail += "; y colocar Sell Stop"
-            verdicts[ticker] = ("VENDER", detail)
-        elif edits:
-            verdicts[ticker] = ("EDITAR STOP", edits[0].detail)
-        elif blind:
-            verdicts[ticker] = (
-                "REVISAR",
-                "pedir fuerza relativa para dimensionar el CAP_TRIM (no se vende a ciegas)",
-            )
-        else:
-            verdicts[ticker] = ("MANTENER", "sin accion de cambio")
-
-    for view in views:
-        if view.ticker not in verdicts:
-            verdicts[view.ticker] = ("MANTENER", "sin hallazgos contra la configuracion")
-    return verdicts
-
-
-def _limitations(
-    views: list[PositionView],
-    unknown_earnings: list[str],
-    no_price: list[str],
-    weights: dict[str, float],
-    rs: Mapping[str, float] | None,
-    state: PortfolioState,
-    limits: PortfolioLimits,
-) -> list[str]:
-    limitations: list[str] = ["perdida mensual no evaluable: no hay equity de inicio de mes en el reporte"]
-    if any(view.stop_usd is None for view in views):
-        limitations.append("heat no medible: hay posicion(es) sin Sell Stop; el tope de heat del spec asume stop")
-    if unknown_earnings:
-        limitations.append(
-            "earnings sin dato para "
-            + ", ".join(sorted(set(unknown_earnings)))
-            + ": EARNINGS_DERISK no evaluable para ellos"
-        )
-    if no_price:
-        limitations.append(
-            "sin precio de hoy para " + ", ".join(sorted(set(no_price))) + ": valuados al precio del reporte"
-        )
-    if not rs and views:
-        limitations.append("sin percentil de fuerza relativa: un CAP_TRIM quedaria a ciegas (pasar --rs)")
-    if not weights and views:
-        limitations.append(
-            "todos los tickers sin tema declarado o sector conocido: la concentracion por tema esta vacia"
-        )
-    return limitations
-
-
-def _notes(
-    weights: dict[str, float],
-    fx_effect_clp: float,
-    pl_clp: float,
-    cash: float,
-    equity: float,
-) -> list[str]:
-    notes: list[str] = []
-    semis = sum(pct for theme, pct in weights.items() if "semicon" in theme)
-    if semis > 0.0:
-        notes.append(f"cluster 'semicon*': {semis:.1f} % del equity en un solo negocio")
-    if pl_clp != 0.0 and fx_effect_clp != 0.0:
-        notes.append(f"{fx_effect_clp / pl_clp * 100.0:.0f} % del P/L no realizado es efecto FX, no precio")
-    if equity > 0.0:
-        notes.append(f"caja {cash / equity * 100.0:.1f} % del equity sin invertir")
-    return notes

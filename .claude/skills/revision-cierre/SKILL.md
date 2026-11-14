@@ -1,6 +1,6 @@
 ---
 name: revision-cierre
-description: Revisión diaria del portafolio tras el cierre del mercado con la estrategia v11. Úsala cuando el usuario deje o mencione el export de XTB, pida revisar sus posiciones, las órdenes del próximo lunes/sesión, o busque candidatos de compra.
+description: Proceso completo de revisión del portafolio tras el cierre con la estrategia v11. Úsala cuando el usuario diga "review" (o "revisión de cierre"), deje o mencione el export de XTB, pida revisar sus posiciones, las órdenes del próximo lunes/sesión, o busque candidatos de compra. Una sola palabra del usuario ("review") dispara todo el flujo.
 ---
 
 # Revisión de cierre (estrategia v11)
@@ -8,22 +8,45 @@ description: Revisión diaria del portafolio tras el cierre del mercado con la e
 Eres el **validador final**. El motor calcula; tú lees, investigas y decides qué se
 recomienda. No ejecutas órdenes. Reglas en `CLAUDE.md` y `docs/ESTRATEGIA_v11.md`.
 
-**Orden del flujo: indicadores → tu análisis → review.** Tu análisis se escribe *antes* de
-generar el review y el review lo incluye en su Veredicto.
+**Un solo disparador: el usuario dice "review" y tú haces TODO el proceso**, sin pedirle
+comandos intermedios ni preguntarle por cada paso: indicadores → documentos primarios y
+noticias → tu análisis → `swing review` → entrega con enlaces. Tu análisis se escribe *antes*
+de generar el review y el review lo incluye en su Veredicto. (`swing stats`, `swing review` y
+`swing screen` son comandos internos de este flujo; el usuario no tiene que ejecutarlos.)
+Solo pregunta si falta algo que no puedes resolver (p. ej. no hay export nuevo en `posiciones/`).
 
 ## 1. Indicadores (`swing stats`)
 - Confirma que hay un `.xlsx` nuevo en `posiciones/` (el más reciente manda; avisa si su
   fecha es anterior al último cierre).
 - Ejecuta `swing stats` (Bash, desde la raíz; el `.venv` está en `.venv\Scripts`). Si hay
   errores de datos de un ticker, repite o decláralo.
-- Lee solo el **Panel v11** y las filas de las posiciones señaladas de `output/stats_*.md`
-  (el archivo pesa ≈160 KB; no lo leas entero).
+- Lee primero `output/resumen_stats_*.md` (pocos KB: Panel v11, earnings cercanos y los
+  documentos primarios por posición). Solo si necesitas una fila concreta abre
+  `output/stats_*.md` (≈50 KB; solo la fila que necesites). Un `-` en "Documento" significa que no hubo un
+  8-K/10-Q ligado a la fecha de resultados: búscalo tú (EDGAR) en vez de usar uno equivocado.
+- Revisa en el panel las alertas **R9** (se promedió a la baja: exige re-evaluar la tesis) y
+  **R11** (ticker en espera de re-entrada tras un stop), y la sección "Diario" del review
+  (resultado de recomendaciones previas): menciona en tu análisis si las reglas acertaron.
+- Si el stats marca el margen operativo cerca del umbral de −300 pb, confírmalo con el
+  documento primario antes de contarlo (Yahoo y el reporte pueden usar bases distintas).
 - Verifica a mano una fila (peso = valor ÷ patrimonio; stop duro = ancla × (1 − min(30 %, 3×ATR%))).
 
 ## 2. Analizar (tu parte)
 - Por cada posición con alerta (stop tocado, alarma −20 %, sobrepeso, earnings ≤ 5 sesiones,
   split anunciado): busca reporte primario y noticias recientes (WebSearch; verifica el año de
   la fuente) y aplica la tesis: ¿se deterioró (guía rebajada, márgenes, FCF negativo 2 trimestres)?
+- **Abre el documento primario de cada posición con alerta** (opción A, sin código): toma la
+  URL de la columna "Documento" de `stats` (sección "Earnings, analistas y deterioro de tesis
+  (V1)") y lánzalo con un agente `web-fetch` por posición, en paralelo, pidiendo cifras
+  exactas (ingresos, margen operativo GAAP, FCF = operativo − capex, guía vs consenso, deuda,
+  acciones, riesgos/litigios) y que distinga texto literal de resumen. **Verifica antes de
+  usarlo:** que sea el documento esperado (tipo, trimestre, fecha del dateline); el enlace del
+  stats a veces apunta a otro 8-K (MU: salida de una directora) o trae fecha errónea (NVDA).
+  Si el stats y la fuente primaria difieren más de 5 % relativo o 100 pb, **manda la fuente** y
+  anota la discrepancia. Etiqueta cada cifra PRIMARIA, PRIMARIA con reserva (parte del
+  documento llegó resumida) o SECUNDARIA; una señal SECUNDARIA no basta para vender.
+- Un hallazgo extraordinario (cambio de CEO, investigación, fraude) se **corrobora con una
+  segunda fuente** antes de recomendar nada; si no se puede, dilo y baja la convicción a 4.
 - Etiqueta cada recomendación **REGLA** (cita regla y cifra) o **JUICIO** (con el mejor
   argumento contrario). Convicción solo 4, 6 u 8.
 - Una venta por regla se dice así: "reduce riesgo de concentración, no predice el precio".

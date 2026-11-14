@@ -77,7 +77,7 @@ ignore = [
 quote-style = "double"
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.12"  # los stubs de numpy usan sintaxis 3.12; requires-python sigue en >=3.11
 strict = true
 warn_unused_configs = true
 warn_redundant_casts = true

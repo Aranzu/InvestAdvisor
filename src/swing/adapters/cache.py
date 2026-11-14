@@ -30,6 +30,7 @@ import os
 import tempfile
 from pathlib import Path
 
+from swing.core.calendar import SessionCalendar
 from swing.core.market import Bar, PriceSeries
 
 #: Columnas del CSV, en orden. El orden es parte del formato del archivo.
@@ -136,13 +137,31 @@ class BarsCache:
         first = cached.first_date
         last = cached.last_date
         assert first is not None and last is not None
-        if first > start:
+        if first > start and _leading_gap_has_sessions(start, first):
             return start, end  # hueco al inicio: se rehace el rango pedido
         if _has_internal_gap(cached):
             return start, end  # descarga incompleta en el medio: idem
         if last >= end:
             return None
         return last + dt.timedelta(days=1), end
+
+
+_CALENDAR = SessionCalendar.us()
+
+
+def _leading_gap_has_sessions(start: dt.date, first: dt.date) -> bool:
+    """¿Alguna sesion de mercado cae entre ``start`` y la primera vela cacheada?
+
+    Con ``start`` en sabado, domingo o feriado la primera vela siempre es posterior, pero no falta
+    nada: sin esta distincion se bajaban de nuevo ~500 tickers enteros unos 2 de cada 7 dias. Un
+    ticker con menos historia que el rango (un IPO) sigue pidiendo el rango, como antes.
+    """
+    day = start
+    while day < first:
+        if _CALENDAR.is_session(day):
+            return True
+        day += dt.timedelta(days=1)
+    return False
 
 
 def _has_internal_gap(series: PriceSeries) -> bool:

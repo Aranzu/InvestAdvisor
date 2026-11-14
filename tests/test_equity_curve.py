@@ -6,47 +6,23 @@ import datetime as dt
 
 import pytest
 
+from swing.adapters.config_loader import load_v11
 from swing.core.equity_curve import build_curve
 from swing.core.market import Bar, PriceSeries
-from swing.core.models import ComplianceConfig
+from swing.core.models import V11Config
 from swing.core.report import CashOp, OpenLot
 
 
-def _cfg() -> ComplianceConfig:
-    return ComplianceConfig(
-        risk_per_open_pct=0.75,
-        max_weight_open_pct=8.0,
-        high_atr_pct=7.0,
-        max_weight_open_high_atr_pct=3.0,
-        max_weight_hold_pct=12.0,
-        max_weight_hold_trim_pct=10.0,
-        max_risk_position_pct=1.5,
-        max_open_risk_pct=10.0,
-        max_factor_pct=40.0,
-        max_theme_pct=25.0,
-        min_cash_pct=10.0,
-        cash_band_max_pct=20.0,
-        stop_atr_mult=2.5,
-        stop_min_pct=8.0,
-        stop_max_pct=18.0,
-        inherited_stop_max_distance_pct=15.0,
-        transition_stop_max_pct=10.0,
-        breakeven_r=1.5,
-        enhancer_r=3.0,
-        trailing_sessions=20,
-        trailing_atr_mult=3.0,
-        caution_drawdown_pct=8.0,
-        defensive_drawdown_pct=15.0,
-        purchases_until=dt.date(2027, 1, 15),
-        liquidate_until=dt.date(2027, 3, 1),
-        take_profit_max_upside_pct=30.0,
-        take_profit_min_analysts=10,
-        correlation_sessions=60,
-    )
+def _cfg() -> V11Config:
+    cfg = load_v11()
+    assert cfg is not None
+    return cfg
 
 
 def _op(day: dt.date, kind: str, amount: float) -> CashOp:
-    return CashOp(kind=kind, when=dt.datetime.combine(day, dt.time()), amount_clp=amount, ticker="", position_id="", comment="")
+    return CashOp(
+        kind=kind, when=dt.datetime.combine(day, dt.time()), amount_clp=amount, ticker="", position_id="", comment=""
+    )
 
 
 def _lot(day: dt.date, volume: float = 10.0) -> OpenLot:
