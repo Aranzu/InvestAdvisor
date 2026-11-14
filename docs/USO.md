@@ -14,6 +14,12 @@ El motor **recomienda, nunca ejecuta**: tu colocas las ordenes en el broker.
 3. Para compras, pide **`screen`**: solo tiene sentido si no hay bloqueos (mas de 15 posiciones, riesgo abierto sobre
    12 %, factor o tema sobre su tope, modo defensivo o SPY bajo su SMA200).
 
+## Alternativa en claude.ai (sin Claude Code)
+
+`docs/PROMPT_CLAUDE_WEB.md` es el prompt para un Proyecto de claude.ai: pegas `resumen_stats_*.md` (y el `stats_*.md` si hay alertas)
+y escribes `review` para obtener un informe equivalente. El Panel v11 del stats es su unica fuente de stops; si cambias una
+regla, actualiza `config/v11.yaml`, `docs/ESTRATEGIA_v11.md` y la tabla de parametros del prompt a la vez.
+
 ## Comandos
 
 ```powershell

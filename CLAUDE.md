@@ -51,6 +51,7 @@ ruta relativa en `output/`) para que el usuario lo abra con un clic.
   `parallel.py`.
 - `services/` orquestacion (`stats.py`, `v11_state.py`, `journal.py`, `screen_support.py`); `cli.py` solo comandos.
 - `config/v11.yaml` = reglas; `config/strategy.yaml` = screener, indicadores y datos.
+- `docs/PROMPT_CLAUDE_WEB.md`: prompt equivalente para claude.ai; mantenerlo en sincronia con `config/v11.yaml`.
 - Historial de versiones anteriores: `docs/archivo/` (no rige).
 
 ## Reglas de trabajo

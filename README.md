@@ -46,7 +46,8 @@ Cada corrida deja sus informes en `output/` (y borra los anteriores): `review_*.
 - `config/v11.yaml` reglas de la estrategia; `config/strategy.yaml` screener, indicadores y datos;
   `config/factors.yaml` mapa del factor IA y temas; `config/themes.yaml`, `config/watchlist.yaml`.
 - `state/` (no se versiona): `v11_ledger.json`, `diario_cierre.jsonl`, `analisis_cierre.md`, `candidates.json`.
-- `docs/`: `ESTRATEGIA_v11.md`, `USO.md`, `ARQUITECTURA.md` y `archivo/` (decisiones historicas).
+- `docs/`: `ESTRATEGIA_v11.md`, `USO.md`, `ARQUITECTURA.md`, `PROMPT_CLAUDE_WEB.md` (instrucciones para un Proyecto de
+  claude.ai que produce un review pegando el stats) y `archivo/` (decisiones historicas).
 
 ## Desarrollo
 
