@@ -73,7 +73,7 @@ correlation_sessions: 60
 # 2022: -41,8 %, 2008: -61,7 %; lleva -39 % desde el 2026-10-06), resto de acciones -35 % (2009+: -38,6 %), ETF amplio -35 % (SPY 2009+: -34,1 %),
 # oro -20 % y renta fija corta -3 % (supuestos: no hay datos en el cache). Sobre el tope: sin compras en el satelite y los aportes
 # van al defensivo y al nucleo; no hay ventas forzadas. Con nucleo 35 + satelite 30 + defensivo 20 + caja 10-15, el estres da ~28 %.
-max_stress_loss_pct: 30
+max_stress_loss_pct: 28
 stress_factor_shock_pct: 50
 stress_other_shock_pct: 35
 stress_core_shock_pct: 35

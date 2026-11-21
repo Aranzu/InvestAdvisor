@@ -237,3 +237,37 @@ def test_v11_rechaza_un_stop_duro_absurdo(tmp_path: Path) -> None:
     target = _write(tmp_path, "v11.yaml", data)
     with pytest.raises(ConfigError):
         load_v11(target)
+
+
+def test_prompt_de_claude_web_coincide_con_la_configuracion() -> None:
+    """Las cifras clave del prompt de claude.ai deben coincidir con ``config/v11.yaml``."""
+    cfg = load_v11(CONFIG_DIR / "v11.yaml")
+    assert cfg is not None
+    text = (CONFIG_DIR.parent / "docs" / "PROMPT_CLAUDE_WEB.md").read_text(encoding="utf-8")
+
+    def has(*needles: str) -> None:
+        for needle in needles:
+            assert needle in text, f"el prompt no menciona {needle!r}; sincroniza docs/PROMPT_CLAUDE_WEB.md"
+
+    has(
+        f"| {cfg.risk_per_position_pct:g} % del patrimonio |",  # R1
+        f"maximo {cfg.max_weight_open_pct:g} %",
+        f"<= {cfg.max_stress_loss_pct:g} % del patrimonio",  # R3
+        f"factor IA {cfg.stress_factor_shock_pct:g} %",
+        f"resto de acciones {cfg.stress_other_shock_pct:g} %",
+        f"oro {cfg.stress_gold_shock_pct:g} %",
+        f"renta fija {cfg.stress_bond_shock_pct:g} %",
+        f"<= {cfg.max_positions} (",  # R5
+        f"| Peso maximo en mantencion | {cfg.max_weight_hold_pct:g} %",
+        f"tope de **{cfg.factor_schedule[-1].max_pct:g} %**",  # factor IA
+        f"nucleo (ETF S&P 500) {cfg.core_target_pct:g} %",
+        f"defensivo (oro y renta fija) {cfg.defensive_target_pct:g} %",
+        f"bolsillo libre** de {cfg.free_pocket_pct:g} %",
+        f"{cfg.opportunistic_trim_monthly_pct:g} %/mes",
+    )
+    for step in cfg.trim_limit_steps_pct:
+        has(f"+{step:g} %")
+    for ticker in (*cfg.core_tickers, *cfg.gold_tickers, *cfg.bond_tickers):
+        has(ticker)
+    assert cfg.monthly_contribution_clp is not None
+    has(f"{cfg.monthly_contribution_clp / 1e6:g} M CLP".replace(".", ","))
