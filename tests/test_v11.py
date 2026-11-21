@@ -595,3 +595,17 @@ def test_convergencia_con_aporte_regular_y_recortes() -> None:
         )
         is None
     )
+
+
+def test_escalera_de_ordenes_limite_cubre_solo_el_exceso() -> None:
+    shipped = load_v11()
+    assert shipped is not None
+    out = _run(shipped, [_pos("AAA", 100.0, 100.0, weight=14.0)])
+    ladder = out["positions"][0]["trim_ladder"]
+    assert [leg["step_pct"] for leg in ladder] == [8, 15, 25]
+    assert [round(leg["price"], 2) for leg in ladder] == [108.0, 115.0, 125.0]
+    # Exceso sobre el recorte (8 %): (14 - 8) / 14 de la posicion, repartido en tres tramos; nunca la posicion entera.
+    assert sum(leg["fraction"] for leg in ladder) == pytest.approx((14.0 - 8.0) / 14.0)
+    assert sum(leg["fraction"] for leg in ladder) < 0.5
+    flat = _run(shipped, [_pos("BBB", 100.0, 100.0, weight=5.0)])
+    assert flat["positions"][0]["trim_ladder"] == []

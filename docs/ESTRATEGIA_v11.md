@@ -61,6 +61,10 @@ stop tocado. Prioridad: sobrepeso (un tercio del exceso hasta 8 %) y luego los m
 10 % de la posicion), de mayor a menor peso. Es sugerencia: no se acumula y nunca se pide en una caida. Con aportes de 1,5 M CLP al mes,
 lleva la cartera a su estructura objetivo en ~16-18 meses en vez de ~3 anos (`docs/CALIBRACION_ESTRES.md`).
 
+**Escalera opcional de ordenes limite (cubre un rebote violento):** para cada posicion sobre su peso maximo el review propone repartir el
+**exceso** (no la posicion) en tres ordenes limite a +8 %, +15 % y +25 % sobre el precio de hoy (`trim_limit_steps_pct`). Vende solo
+lo que excede el peso de recorte, nunca la posicion entera (la estrategia sigue sin take profit), y se recalcula en cada review.
+
 ## Capa 3. Salidas
 - **Stop duro:** R2; solo sube.
 - **Trailing Chandelier (proteccion de ganancias):** desde **+1R sobre tu entrada real** (no desde el ancla de

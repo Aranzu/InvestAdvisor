@@ -163,6 +163,8 @@ class V11Config(StrictModel):
     overweight_orders: bool = True
     # Recortes oportunistas del satelite: presupuesto mensual (% del valor del satelite) que el review sugiere vender, en
     # rebotes (cierre sobre la SMA20), cuando el estres, el factor o el peso estan sobre su tope. ``None`` = sin sugerencias.
+    # Escalera de ordenes limite de venta del EXCESO de peso (no de la posicion): % sobre el precio de hoy de cada tramo.
+    trim_limit_steps_pct: list[float] = Field(default_factory=list)
     opportunistic_trim_monthly_pct: float | None = Field(default=None, gt=0.0, le=100.0)
     # Presupuesto de perdida en estres: peso del factor x golpe + resto x golpe (``None`` = apagado).
     max_stress_loss_pct: float | None = Field(default=None, gt=0.0, le=100.0)

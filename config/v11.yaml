@@ -29,6 +29,9 @@ overweight_orders: false
 # mientras el estres, el factor IA o el peso esten sobre su tope: sobrepeso primero y luego los miembros del factor. Con aportes de
 # 1,5 M CLP al mes, ~2 % (~0,7 M) lleva la cartera a su estructura objetivo en ~16-18 meses (docs/CALIBRACION_ESTRES.md).
 opportunistic_trim_monthly_pct: 2
+# Escalera opcional de ordenes limite de venta que cubre un rebote violento sin esperar el cierre: el exceso de peso sobre el maximo
+# se reparte en tramos iguales a estos % sobre el precio de hoy. Vende solo el exceso, nunca la posicion entera (sin take profit).
+trim_limit_steps_pct: [8, 15, 25]
 # R6: caja objetivo, blanda (solo informa).
 cash_target_pct: 10
 # R8: modo defensivo por caida del patrimonio ajustada por aportes.

@@ -321,6 +321,7 @@ def evaluate(
                 if item.get("price_vs_sma20_pct") is not None
                 else None,
                 "trim_to_pct": cfg.max_weight_hold_trim_pct if overweight else None,
+                "trim_ladder": _trim_ladder(price, weight, cfg) if overweight else [],
                 "alarm_sessions": alarm_sessions,
                 "alarm_overdue": alarm_sessions is not None and alarm_sessions > cfg.alarm_review_sessions,
                 "flags": flags,
@@ -529,6 +530,17 @@ def contribution_plan(
     if below_target and cash_share < 100.0:
         reason += f"; {cash_share:g} % a caja hasta el objetivo de {cfg.cash_target_pct:g} %"
     return {"cash_share_pct": cash_share, "candidates": candidates, "reason": reason}
+
+
+def _trim_ladder(price: float, weight: float, cfg: V11Config) -> list[dict[str, float]]:
+    """Tramos de venta limite del exceso de peso: ``[{price, fraction, step_pct}]``; ``fraction`` es de la posicion entera."""
+    steps = cfg.trim_limit_steps_pct
+    if not steps or weight <= 0.0:
+        return []
+    excess = max(0.0, (weight - cfg.max_weight_hold_trim_pct) / weight)
+    return [
+        {"step_pct": step, "price": price * (1.0 + step / 100.0), "fraction": excess / len(steps)} for step in steps
+    ]
 
 
 def opportunistic_trims(
