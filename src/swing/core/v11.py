@@ -182,6 +182,7 @@ def evaluate(
     drawdown_pct: float | None,
     closed: Mapping[str, Mapping[str, Any]] | None = None,
     spy_vs_sma200_pct: float | None = None,
+    equity_clp: float | None = None,
 ) -> dict[str, Any]:
     """Panel v11 por posicion y resumen, mas el ledger y las salidas (R11) actualizados.
 
@@ -377,6 +378,8 @@ def evaluate(
     allocation = {
         "core_pct": core_pct,
         "satellite_pct": factor_pct + other_pct,
+        "gold_pct": gold_pct,
+        "bond_pct": bond_pct,
         "defensive_pct": gold_pct + bond_pct,
         "cash_pct": cash_pct,
         "core_target_pct": cfg.core_target_pct,
@@ -445,6 +448,7 @@ def evaluate(
         "stress_loss_pct": stress_loss,
         "allocation": allocation,
         "opportunistic_trims": trims,
+        "convergence": convergence_plan(cfg, allocation=allocation, stress_loss=stress_loss, equity_clp=equity_clp),
         "max_stress_loss_pct": cfg.max_stress_loss_pct,
         "regime_off": regime_off,
         "regime_mode": cfg.regime_mode,
@@ -577,6 +581,101 @@ def opportunistic_trims(
             }
         )
     return out
+
+
+def convergence_plan(
+    cfg: V11Config,
+    *,
+    allocation: Mapping[str, Any],
+    stress_loss: float,
+    equity_clp: float | None,
+) -> dict[str, Any] | None:
+    """Meses hasta cumplir el tope de estres y los objetivos de nucleo y defensivo, con precios constantes.
+
+    Cada mes entra ``monthly_contribution_clp`` (defensivo primero, luego nucleo hasta su objetivo). Con recortes
+    oportunistas, ademas se vende ``opportunistic_trim_monthly_pct`` % del satelite inicial por mes y va al mismo destino.
+    """
+    contribution = cfg.monthly_contribution_clp
+    if contribution is None or equity_clp is None or equity_clp <= 0.0:
+        return None
+    if cfg.max_stress_loss_pct is None or cfg.core_target_pct is None or cfg.defensive_target_pct is None:
+        return None
+    max_stress = cfg.max_stress_loss_pct
+    core_target, defensive_target = cfg.core_target_pct / 100.0, cfg.defensive_target_pct / 100.0
+    core0 = (_num(allocation.get("core_pct")) or 0.0) / 100.0 * equity_clp
+    gold0 = (_num(allocation.get("gold_pct")) or 0.0) / 100.0 * equity_clp
+    bond0 = (_num(allocation.get("bond_pct")) or 0.0) / 100.0 * equity_clp
+    sat0 = (_num(allocation.get("satellite_pct")) or 0.0) / 100.0 * equity_clp
+    if sat0 <= 0.0:
+        return None
+    other0 = (
+        core0 * cfg.stress_core_shock_pct + gold0 * cfg.stress_gold_shock_pct + bond0 * cfg.stress_bond_shock_pct
+    ) / 100.0
+    per_sat = (stress_loss / 100.0 * equity_clp - other0) / sat0  # perdida en estres por CLP de satelite
+    new_shock = (
+        cfg.stress_gold_shock_pct + cfg.stress_bond_shock_pct
+    ) / 200.0  # defensivo nuevo: mitad oro, mitad bonos
+    trim = sat0 * (cfg.opportunistic_trim_monthly_pct or 0.0) / 100.0
+
+    def months(monthly_trim: float) -> dict[str, int | None]:
+        core, defensive, sat, total, other = core0, gold0 + bond0, sat0, equity_clp, other0
+        first_stress: int | None = None
+        first_targets: int | None = None
+        for month in range(1, 121):
+            sold = min(monthly_trim, sat)
+            sat -= sold
+            total += contribution
+            flow = contribution + sold
+            put = min(flow, max(0.0, defensive_target * total - defensive))
+            defensive += put
+            other += put * new_shock
+            flow -= put
+            put = min(flow, max(0.0, core_target * total - core))
+            core += put
+            other += put * cfg.stress_core_shock_pct / 100.0
+            if first_stress is None and (sat * per_sat + other) / total * 100.0 <= max_stress:
+                first_stress = month
+            if (
+                first_targets is None
+                and core >= core_target * total - 1.0
+                and defensive >= defensive_target * total - 1.0
+            ):
+                first_targets = month
+            if first_stress is not None and first_targets is not None:
+                break
+        return {"stress": first_stress, "targets": first_targets}
+
+    return {
+        "monthly_contribution_clp": contribution,
+        "monthly_trim_clp": trim,
+        "only_contributions": months(0.0),
+        "with_trims": months(trim) if trim > 0.0 else None,
+    }
+
+
+def convergence_line(plan: Mapping[str, Any] | None) -> str:
+    """Una linea legible de la convergencia (stats y review)."""
+    if not plan:
+        return ""
+
+    def fmt(entry: Mapping[str, Any] | None) -> str:
+        if not entry:
+            return "-"
+
+        def one(value: Any) -> str:
+            return f"mes {value}" if isinstance(value, int) else "mas de 10 anos"
+
+        return f"estres <= tope en {one(entry.get('stress'))}, objetivos en {one(entry.get('targets'))}"
+
+    contribution = float(plan.get("monthly_contribution_clp") or 0.0)
+    trim = float(plan.get("monthly_trim_clp") or 0.0)
+    text = (
+        f"Convergencia (aporte de {contribution:,.0f} CLP/mes, precios constantes): "
+        f"solo aportes: {fmt(plan.get('only_contributions'))}"
+    )
+    if plan.get("with_trims"):
+        text += f"; con recortes de {trim:,.0f} CLP/mes: {fmt(plan.get('with_trims'))}"
+    return text + "."
 
 
 def _bucket_gaps(allocation: Mapping[str, Any] | None) -> list[dict[str, Any]]:

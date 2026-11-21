@@ -176,6 +176,7 @@ class V11Config(StrictModel):
     stress_core_shock_pct: float = Field(default=35.0, ge=0.0, le=100.0)
     stress_gold_shock_pct: float = Field(default=20.0, ge=0.0, le=100.0)
     stress_bond_shock_pct: float = Field(default=3.0, ge=0.0, le=100.0)
+    monthly_contribution_clp: float | None = Field(default=None, gt=0.0)  # aporte regular (estima la convergencia)
     core_target_pct: float | None = Field(default=None, ge=0.0, le=100.0)
     defensive_target_pct: float | None = Field(default=None, ge=0.0, le=100.0)
     # SPY bajo su SMA200: ``block`` frena toda compra; ``scale`` permite comprar con el riesgo escalado.

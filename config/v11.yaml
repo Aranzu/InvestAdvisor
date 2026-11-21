@@ -66,8 +66,8 @@ contribution_max_candidates: 3
 correlation_sessions: 60
 
 # Presupuesto de perdida en estres (reemplaza R3 y R13): peso de cada bloque x su golpe, en % del patrimonio. Los golpes salen
-# de las peores caidas historicas (scripts/calibrar_estres.py, docs/CALIBRACION_ESTRES.md): factor IA -50 % (2009+: -48,8 %,
-# 2008: -61,7 %; ya cayo -47 % desde el 2026-10-06), resto de acciones -35 % (2009+: -38,6 %), ETF amplio -35 % (SPY 2009+: -34,1 %),
+# de las peores caidas historicas (`swing validar`, docs/CALIBRACION_ESTRES.md): factor IA -50 % (2009+: -42,5 %,
+# 2022: -41,8 %, 2008: -61,7 %; lleva -39 % desde el 2026-10-06), resto de acciones -35 % (2009+: -38,6 %), ETF amplio -35 % (SPY 2009+: -34,1 %),
 # oro -20 % y renta fija corta -3 % (supuestos: no hay datos en el cache). Sobre el tope: sin compras en el satelite y los aportes
 # van al defensivo y al nucleo; no hay ventas forzadas. Con nucleo 35 + satelite 30 + defensivo 20 + caja 10-15, el estres da ~28 %.
 max_stress_loss_pct: 30
@@ -90,6 +90,8 @@ gold_tickers: [EGLN.UK, SGLD.UK, GBSE.IT, GLDM]
 bond_tickers: [CBU0.UK, AGGU.UK, DTLA.UK]
 # Objetivos de asignacion (% del patrimonio). Se alcanzan con los aportes, sin vender el satelite.
 core_target_pct: 35
+# Aporte mensual regular (CLP): el motor estima cuanto tarda la cartera en llegar a su estructura (stats y review).
+monthly_contribution_clp: 1500000
 defensive_target_pct: 20
 
 # Regimen de mercado: con SPY bajo su SMA200 las compras nuevas siguen permitidas pero con la mitad del riesgo

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -145,3 +147,34 @@ def test_el_informe_del_backtest_se_arma_de_punta_a_punta(tmp_path, cfg: V11Conf
     ):
         assert heading in report
     assert "faltan o con poca historia: 1" in report  # NOEXISTE no tiene cache
+
+
+def test_validar_escribe_el_informe_con_velas_sinteticas(tmp_path: Path) -> None:
+    import numpy as np
+    import pandas as pd
+    from typer.testing import CliRunner
+
+    from swing import cli
+
+    bars = tmp_path / "bars"
+    bars.mkdir()
+    dates = pd.bdate_range("2008-01-02", periods=1200)
+    rng = np.random.default_rng(1)
+    for name in ("SPY", "AAA", "BBB", "CCC"):
+        close = 100 * np.exp(np.cumsum(rng.normal(0.0004, 0.01, len(dates))))
+        frame = pd.DataFrame(
+            {
+                "date": dates,
+                "open": close,
+                "high": close * 1.01,
+                "low": close * 0.99,
+                "close": close,
+                "volume": 1_000_000,
+            }
+        )
+        frame.to_csv(bars / f"{name}.csv", index=False)
+    factors = tmp_path / "factors.yaml"
+    factors.write_text("factors:\n  ia_ampliada:\n    tickers: [AAA]\n", encoding="utf-8")
+    result = CliRunner().invoke(cli.app, ["validar", "--config-dir", str(tmp_path), "--cache-dir", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert "Validacion escrita" in result.output

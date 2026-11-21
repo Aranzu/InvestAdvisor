@@ -30,7 +30,14 @@ from typing import Any
 
 from swing.core.calendar import SessionCalendar
 from swing.core.stats import PositionStats, StatsReport, v11_panel_lines
-from swing.core.v11 import STATUS_ALARM, STATUS_OK, STATUS_OVERWEIGHT, STATUS_STOP, contribution_line
+from swing.core.v11 import (
+    STATUS_ALARM,
+    STATUS_OK,
+    STATUS_OVERWEIGHT,
+    STATUS_STOP,
+    contribution_line,
+    convergence_line,
+)
 
 RULE_STOP = "R10 stop duro tocado"
 RULE_WEIGHT = "R4b peso sobre el maximo"
@@ -483,6 +490,10 @@ def render_review(
             f"satelite {_pct(alloc.get('satellite_pct'))}, defensivo {_pct(alloc.get('defensive_pct'))} "
             f"(objetivo {_pct(alloc.get('defensive_target_pct'), 0)}), caja {_pct(alloc.get('cash_pct'))}."
         )
+    conv_plan = summary.get("convergence")
+    conv = convergence_line(conv_plan if isinstance(conv_plan, Mapping) else None)
+    if conv:
+        steps.append(conv)
     blocks = [str(x) for x in summary.get("buy_blocks") or []]
     steps.append(f"Compras: {'bloqueadas: ' + '; '.join(blocks) if blocks else 'sin bloqueos'}.")
     if summary.get("regime_off") and summary.get("regime_mode") == "scale":
@@ -509,13 +520,10 @@ def render_review(
             + ". "
             "Presupuesto: un cuarto del recorte mensual; si no lo haces esta semana, no se acumula."
         )
-    elif (
-        summary.get("overweight")
-        or (
-            summary.get("stress_loss_pct") is not None
-            and summary.get("max_stress_loss_pct") is not None
-            and float(summary["stress_loss_pct"]) > float(summary["max_stress_loss_pct"])
-        )
+    elif summary.get("overweight") or (
+        summary.get("stress_loss_pct") is not None
+        and summary.get("max_stress_loss_pct") is not None
+        and float(summary["stress_loss_pct"]) > float(summary["max_stress_loss_pct"])
     ):
         waiting = ", ".join(str(x) for x in summary.get("overweight") or [])
         steps.append(

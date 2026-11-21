@@ -94,3 +94,7 @@ addopts = "-q"
 markers = [
     "live: requiere red (RUN_LIVE=1)",
 ]
+# Los modulos de validacion offline son analisis pandas exploratorios (series largas): sin tipado estricto.
+[[tool.mypy.overrides]]
+module = ["swing.services.cartera_backtest", "swing.services.estres_calibracion"]
+ignore_errors = true

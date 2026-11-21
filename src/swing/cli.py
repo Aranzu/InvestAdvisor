@@ -15,7 +15,7 @@ import sys
 import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
@@ -57,6 +57,7 @@ from swing.core.review import Order, build_orders, coverage_gaps, parse_notes, p
 from swing.core.screen_report import ScreenReport, render_screen_report
 from swing.core.stats import StatsReport, render_stats_summary
 from swing.core.stats import render_stats as _render_stats
+from swing.core.v11 import contribution_line as v11_contribution_line
 from swing.core.v11 import reentry_blocked as v11_reentry_blocked
 from swing.core.v11 import should_persist as v11_should_persist
 from swing.services import exit_backtest
@@ -81,7 +82,7 @@ from swing.services.screen_support import num as _num
 from swing.services.screen_support import pct as _pct
 from swing.services.stats import collect_stats as _collect_stats
 from swing.services.stats import save_report as _save_stats_report
-from swing.services.v11_state import load_v11_closed
+from swing.services.v11_state import load_v11_closed, load_v11_summary
 
 app = typer.Typer(
     add_completion=False,
@@ -552,6 +553,48 @@ def review(
         raise typer.Exit(code=2)
 
 
+@app.command("validar")
+def validar(
+    config_dir: Annotated[
+        Path,
+        typer.Option("--config-dir", help="Directorio con factors.yaml y v11.yaml."),
+    ] = DEFAULT_CONFIG_DIR,
+    cache_dir: Annotated[
+        Path | None,
+        typer.Option("--cache-dir", help="Donde viven las velas cacheadas. Por defecto cache/bars."),
+    ] = None,
+) -> None:
+    """Validacion offline de la reforma: backtest de cartera y calibracion de los golpes de estres.
+
+    Usa solo las velas de ``cache/bars`` (~10 s). Escribe ``output/validacion_<fecha>.md`` con la tabla del satelite y de las
+    mezclas nucleo + satelite + defensivo contra comprar y mantener SPY, y las peores caidas por canasta. Sirve para revisar
+    los parametros de ``config/v11.yaml`` (riesgo, regimen, golpes y topes de estres) cuando cambien.
+    """
+    from swing.services.cartera_backtest import run as run_cartera
+    from swing.services.estres_calibracion import run as run_estres
+
+    bars_dir = (cache_dir / "bars") if cache_dir is not None else Path(__file__).resolve().parents[2] / "cache" / "bars"
+    if not (bars_dir / "SPY.csv").is_file():
+        typer.secho(
+            f"FALLA  sin velas de SPY en {bars_dir}; corre `swing stats` o `swing screen` primero",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    now = dt.datetime.now()
+    text = "\n\n".join(
+        [
+            run_cartera(bars_dir),
+            run_estres(bars_dir, config_dir / "factors.yaml"),
+            f"_Generado {now:%Y-%m-%d %H:%M}. No es asesoria financiera personalizada._",
+        ]
+    )
+    target = _output_dir() / f"validacion_{now:%Y%m%d-%H%M%S}.md"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text + "\n", encoding="utf-8")
+    typer.echo(f"Validacion escrita en {target}")
+
+
 @app.command("backtest-exits")
 def backtest_exits(
     config_dir: Annotated[
@@ -712,6 +755,43 @@ def _held_and_theme_pct(
     if equity <= 0.0:
         return held, {}
     return held, {theme: value / equity * 100.0 for theme, value in totals.items()}
+
+
+def _screen_strategy_context(config_dir: Path) -> tuple[dict[str, float] | None, dict[str, object] | None]:
+    """Reglas de tamano v11 y estado de la cartera (del ultimo ``stats`` o ``review``) para el informe del screen."""
+    try:
+        cfg = load_v11(config_dir / "v11.yaml")
+    except ConfigError:
+        return None, None
+    if cfg is None:
+        return None, None
+    saved = load_v11_summary(_ledger_path("v11_resumen.json"))
+    raw_summary = saved.get("summary")
+    summary: dict[str, Any] = raw_summary if isinstance(raw_summary, dict) else {}
+    scale = summary.get("entry_risk_scale")
+    sizing = {
+        "risk_pct": cfg.risk_per_position_pct,
+        "stop_mult": cfg.hard_stop_atr_mult,
+        "stop_max_pct": cfg.hard_stop_max_pct,
+        "weight_cap_pct": cfg.max_weight_open_pct if cfg.max_weight_open_pct is not None else cfg.max_weight_hold_pct,
+        "regime_scale": float(scale) if isinstance(scale, (int, float)) else 1.0,
+    }
+    if not summary:
+        return sizing, None
+    plan = summary.get("contribution")
+    context: dict[str, object] = {
+        "date": saved.get("date"),
+        "blocks": summary.get("buy_blocks") or [],
+        "entry_risk_scale": scale,
+        "allocation": summary.get("allocation"),
+        "contribution_line": v11_contribution_line(plan) if isinstance(plan, dict) else "",
+        "instruments": {
+            "nucleo": cfg.core_tickers,
+            "oro": cfg.gold_tickers,
+            "renta fija": cfg.bond_tickers,
+        },
+    }
+    return sizing, context
 
 
 def _run_screener(
@@ -902,6 +982,7 @@ def _run_screener(
     typer.echo(f"Candidatos escritos en {path}")
     _echo_diff(diff)
 
+    sizing, context = _screen_strategy_context(config_dir)
     config_hash = meta.get("config_hash")
     screen_report = ScreenReport(
         today=today,
@@ -926,6 +1007,8 @@ def _run_screener(
         missing=missing,
         diff=diff,
         candidates_path=str(path),
+        sizing=sizing,
+        context=context,
     )
     screen_md = md_out if md_out is not None else _screen_path(generated_at)
     screen_md.parent.mkdir(parents=True, exist_ok=True)

@@ -894,6 +894,11 @@ def v11_panel_lines(v11: Mapping[str, object]) -> list[str]:
             f"satelite {_format('pct', alloc.get('satellite_pct'))}, defensivo {_format('pct', alloc.get('defensive_pct'))} "
             f"(objetivo {_format('pct', alloc.get('defensive_target_pct'))}), caja {_format('pct', alloc.get('cash_pct'))}."
         )
+    from swing.core.v11 import convergence_line  # import local: v11 no depende de stats
+
+    conv = convergence_line(_mapping(summary.get("convergence")) or None)
+    if conv:
+        lines.append(f"- {conv}")
     if summary.get("regime_off") and summary.get("regime_mode") == "scale":
         _raw_scale = summary.get("entry_risk_scale")
         _scale = float(_raw_scale) if isinstance(_raw_scale, (int, float)) else 1.0

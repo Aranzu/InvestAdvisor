@@ -11,7 +11,9 @@ es asesoria financiera personalizada.
    -> tu analisis en `state/analisis_cierre.md` (primera linea `Datos al: AAAA-MM-DD`) -> `swing review` (avisa
    si falta cobertura) -> entrega con enlaces. El usuario no debe tener que pedir "revisa lo pendiente".
    **Claude Code es el validador final**; no se usa ninguna API de IA externa.
-3. **`screen`** (compras) queda fuera de `review`: es lento y se pide aparte ("screen" o "busca compras").
+3. **`screen`** (compras) queda fuera de `review`: es lento y se pide aparte ("screen" o "busca compras"). Muestra el estado de la cartera
+   para comprar (bloqueos, regimen, asignacion, destino del aporte, instrumentos), y por candidato el stop y el peso maximo v11.
+   **`validar`** (offline, ~10 s) revisa los parametros: backtest de cartera y calibracion de los golpes de estres.
 4. El usuario no deberia ejecutar comandos sueltos; `swing review` en la terminal solo da el informe determinista.
 
 ## Estrategia v11 (unica; fuente: `docs/ESTRATEGIA_v11.md`; parametros: `config/v11.yaml`)
@@ -40,7 +42,7 @@ es asesoria financiera personalizada.
 .venv\Scripts\swing.exe review     # ordenes por regla (sin IA); sale 2 si hay ordenes
 .venv\Scripts\swing.exe screen     # candidatos de compra
 .venv\Scripts\swing.exe backtest-exits --grid   # backtest de las reglas de salida (offline, ~1 min)
-.venv\Scripts\python.exe scripts/backtest_cartera.py   # backtest de cartera (satelite, mezclas; offline, ~6 s)
+.venv\Scripts\swing.exe validar   # backtest de cartera + calibracion de estres (offline, ~10 s; cuarta funcion)
 .venv\Scripts\python.exe -m pytest -q
 .venv\Scripts\ruff.exe check src tests
 .venv\Scripts\mypy.exe src/swing
@@ -58,7 +60,8 @@ ruta relativa en `output/`) para que el usuario lo abra con un clic.
   `fundamentals.py`, `piotroski.py`, `frame.py`, `journal.py`, `analysis.py`, `report.py`.
 - `adapters/` I/O: Yahoo, Finviz, TradingEconomics, cache, export de XTB, config (`config_loader.py`), `http.py`,
   `parallel.py`.
-- `services/` orquestacion (`stats.py`, `v11_state.py`, `journal.py`, `screen_support.py`); `cli.py` solo comandos.
+- `services/` orquestacion (`stats.py`, `v11_state.py`, `journal.py`, `screen_support.py`, `cartera_backtest.py`, `estres_calibracion.py`); `cli.py` solo comandos.
+- Estado persistido: `state/v11_ledger.json` (stops), `state/v11_resumen.json` (bloqueos, asignacion y regimen del ultimo `stats`/`review`, que `screen` lee).
 - `config/v11.yaml` = reglas; `config/strategy.yaml` = screener, indicadores y datos.
 - `docs/PROMPT_CLAUDE_WEB.md`: prompt equivalente para claude.ai; mantenerlo en sincronia con `config/v11.yaml`.
 - Historial de versiones anteriores: `docs/archivo/` (no rige).

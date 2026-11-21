@@ -58,7 +58,7 @@ from swing.core.stats import (
     derive_fields,
     merge_fields,
 )
-from swing.services.v11_state import load_v11_closed, load_v11_ledger, save_v11_ledger
+from swing.services.v11_state import load_v11_closed, load_v11_ledger, save_v11_ledger, save_v11_summary
 
 #: Sesiones del máximo/mínimo de 52 semanas.
 WEEKS_52_SESSIONS = 252
@@ -199,9 +199,11 @@ def collect_stats(
         drawdown_pct=curve.drawdown_pct if curve is not None else None,
         closed=v11_closed,
         spy_vs_sma200_pct=market_regime.spy_vs_sma200_pct if market_regime is not None else None,
+        equity_clp=analysis.equity_clp,
     )
     if v11_ledger_path is not None and persist_state and v11_rules.should_persist(market.today, v11):
         save_v11_ledger(v11_ledger_path, evaluated["ledger"], evaluated["closed"])
+        save_v11_summary(v11_ledger_path.with_name("v11_resumen.json"), market.today.isoformat(), evaluated["summary"])
     qqq_series = _series(bars, "QQQ", market.today, window_days)[0]
     correlation, beta_spy, beta_qqq = _risk_metrics(
         enriched,
@@ -672,7 +674,14 @@ def _v11_inputs(rows: Sequence[PositionStats]) -> list[dict[str, object]]:
                 "value_clp": _as_number(row.context.get("value_clp")),
                 **{
                     key: merged.get(key)
-                    for key in ("high_20", "atr", "averaged_down", "avg_down_lot_date", "avg_down_lot_price", "price_vs_sma20_pct")
+                    for key in (
+                        "high_20",
+                        "atr",
+                        "averaged_down",
+                        "avg_down_lot_date",
+                        "avg_down_lot_price",
+                        "price_vs_sma20_pct",
+                    )
                 },
             }
         )

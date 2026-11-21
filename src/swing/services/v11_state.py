@@ -40,6 +40,24 @@ def load_v11_closed(path: Path) -> dict[str, dict[str, Any]]:
     return {str(ticker): dict(value) for ticker, value in closed.items() if isinstance(value, dict)}
 
 
+def save_v11_summary(path: Path, today: str, summary: Mapping[str, Any]) -> None:
+    """Resumen de la ultima evaluacion (bloqueos, asignacion, regimen) para que ``screen`` lo lea."""
+    payload = {"date": today, "summary": dict(summary)}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=str) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def load_v11_summary(path: Path) -> dict[str, Any]:
+    """``{date, summary}`` de la ultima evaluacion, o ``{}`` si no existe."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, dict) and isinstance(raw.get("summary"), dict) else {}
+
+
 def save_v11_ledger(
     path: Path,
     ledger: Mapping[str, Mapping[str, Any]],

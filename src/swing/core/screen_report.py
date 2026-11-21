@@ -61,6 +61,58 @@ def _earnings_cell(report: ScreenReport, ticker: str) -> str:
     return " / ".join(parts) if parts else "-"
 
 
+def _sizing_cells(report: ScreenReport, atr_pct: object) -> str:
+    """``Stop % | Peso max %`` segun v11: stop = min(tope, mult x ATR %); peso = riesgo x escala / stop, con tope."""
+    sizing = report.sizing
+    if sizing is None or isinstance(atr_pct, bool) or not isinstance(atr_pct, (int, float)) or atr_pct <= 0:
+        return "- | -"
+    stop = min(sizing["stop_max_pct"], sizing["stop_mult"] * float(atr_pct))
+    weight = min(sizing["weight_cap_pct"], sizing["risk_pct"] * sizing["regime_scale"] / stop * 100.0)
+    return f"{stop:.1f} | {weight:.1f}"
+
+
+def _portfolio_context_lines(report: ScreenReport) -> list[str]:
+    """Estado de la cartera para comprar: bloqueos, regimen, asignacion y destino del aporte (del ultimo review)."""
+    context = report.context
+    if not context:
+        return []
+    lines = ["## Compras segun tu cartera", ""]
+    date = context.get("date")
+    stale = f" (estado del review del {date}; corre `review` para actualizarlo)" if date else ""
+    raw_blocks = context.get("blocks")
+    blocks = raw_blocks if isinstance(raw_blocks, list) else []
+    if blocks:
+        lines.append(
+            f"- **NO PASA hoy**{stale}: {'; '.join(str(b) for b in blocks)}. La lista sirve de watchlist con disparador: cuando se levanten los bloqueos."
+        )
+    else:
+        lines.append(f"- Compras permitidas{stale}.")
+    scale = context.get("entry_risk_scale")
+    if isinstance(scale, (int, float)) and scale < 1.0:
+        lines.append(
+            f"- Regimen en contra (SPY bajo su SMA200): una compra nueva entra con {float(scale) * 100:.0f} % del riesgo normal."
+        )
+    alloc = context.get("allocation")
+    if isinstance(alloc, Mapping):
+        lines.append(
+            f"- Asignacion: nucleo {_pct_points(alloc.get('core_pct'))} (objetivo {_pct_points(alloc.get('core_target_pct'), 0)}), "
+            f"satelite {_pct_points(alloc.get('satellite_pct'))}, defensivo {_pct_points(alloc.get('defensive_pct'))} "
+            f"(objetivo {_pct_points(alloc.get('defensive_target_pct'), 0)}), caja {_pct_points(alloc.get('cash_pct'))}."
+        )
+    contribution = context.get("contribution_line")
+    if contribution:
+        lines.append(f"- {contribution}")
+    instruments = context.get("instruments")
+    if isinstance(instruments, Mapping) and any(instruments.values()):
+        lines.append(
+            "- Instrumentos para el nucleo y el defensivo (segun XTB; verifica ticker y moneda al comprar): "
+            + "; ".join(f"{name}: {', '.join(values)}" for name, values in instruments.items() if values)
+            + "."
+        )
+    lines.append("")
+    return lines
+
+
 def _diff_list(diff: Mapping[str, object], key: str) -> list[str]:
     values = diff.get(key)
     if not isinstance(values, list):
@@ -100,6 +152,7 @@ def render_screen_report(report: ScreenReport) -> str:
     )
     lines.append("")
 
+    lines.extend(_portfolio_context_lines(report))
     lines.append("## Resumen")
     lines.append("")
     lines.append("| metrica | valor |")
@@ -116,9 +169,9 @@ def render_screen_report(report: ScreenReport) -> str:
         lines.append("")
         lines.append(
             "| # | Ticker | Tema | Score | Fund | Valor | Calidad | Crec | Proy | Upside | "
-            "Cobertura | Datos | RS % | Earnings | ADV MUSD | Precio | ATR % |"
+            "Cobertura | Datos | RS % | Earnings | ADV MUSD | Precio | ATR % | Stop % | Peso max % |"
         )
-        lines.append("|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|---:|---:|---:|")
+        lines.append("|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|---:|---:|---:|---:|---:|")
         for index, candidate in enumerate(report.candidates, start=1):
             lines.append(
                 f"| {index} | {candidate.ticker} | {_cell(candidate.theme)} | "
@@ -129,7 +182,7 @@ def render_screen_report(report: ScreenReport) -> str:
                 f"{candidate.data_quality} | {candidate.rs_percentile:.1f} | "
                 f"{_earnings_cell(report, candidate.ticker)} | "
                 f"{_num(candidate.adv_usd / 1e6, 1)} | {_num(candidate.close)} | "
-                f"{_num(candidate.atr_pct, 1)} |"
+                f"{_num(candidate.atr_pct, 1)} | {_sizing_cells(report, candidate.atr_pct)} |"
             )
         lines.append("")
         lines.append(
@@ -146,8 +199,9 @@ def render_screen_report(report: ScreenReport) -> str:
     lines.append("## Tesis de compra")
     lines.append("")
     lines.append(
-        "Sin IA externa: la tesis de cada candidato (2 lineas, que la invalida, stop duro y tamano) "
-        "la escribe Claude Code en la sesion con la skill `revision-cierre`."
+        "Sin IA externa: la tesis de cada candidato (2 lineas y que la invalida) la escribe Claude Code en la "
+        "sesion con la skill `revision-cierre`. `Stop %` y `Peso max %` son las reglas v11 (1 % de riesgo, tope 8 %, "
+        "la mitad con SPY bajo su SMA200); el tamano final lo fija `review`."
     )
     lines.append("")
 
@@ -252,7 +306,11 @@ class ScreenReport:
         missing: Sequence[str] = (),
         diff: Mapping[str, object] | None = None,
         candidates_path: str | None = None,
+        sizing: Mapping[str, float] | None = None,
+        context: Mapping[str, object] | None = None,
     ) -> None:
+        self.sizing = dict(sizing) if sizing is not None else None
+        self.context = dict(context) if context is not None else None
         self.today = today
         self.generated_at = generated_at
         self.universe_source = universe_source

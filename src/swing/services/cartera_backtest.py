@@ -1,6 +1,4 @@
-"""Backtest de CARTERA de las reglas v11 vs la reforma v12 (offline, desde ``cache/bars``).
-
-Uso: ``.venv\\Scripts\\python.exe scripts/backtest_cartera.py [salida.md]``
+"""Backtest de CARTERA de la reforma v11 (offline, desde ``cache/bars``): ``swing validar``.
 
 Mide el satelite (acciones del S&P 500 elegidas por momentum 12-1 y tendencia, con tamano por riesgo, stop de
 5 x ATR y trailing Chandelier) y la mezcla nucleo + satelite + defensivo contra comprar y mantener SPY.
@@ -12,14 +10,12 @@ camino historico y parametros no optimizados.
 
 from __future__ import annotations
 
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-BARS = Path(__file__).resolve().parents[1] / "cache" / "bars"
 CASH_YIELD = 0.04  # rendimiento anual de la caja y del bloque defensivo
 STOP_MULT = 5.0
 STOP_MAX = 0.30
@@ -36,11 +32,11 @@ class Variant:
     regime: str  # "blocks" (solo bloquea compras) | "halve" (ademas reduce a la mitad) | "scale" (compra a medio riesgo) | "none"
 
 
-def load() -> dict[str, pd.DataFrame]:
-    spy = pd.read_csv(BARS / "SPY.csv", parse_dates=["date"]).set_index("date")
+def load(bars_dir: Path) -> dict[str, pd.DataFrame]:
+    spy = pd.read_csv(bars_dir / "SPY.csv", parse_dates=["date"]).set_index("date")
     index = spy.index
     fields: dict[str, dict[str, pd.Series]] = {k: {} for k in ("open", "high", "low", "close")}
-    for path in sorted(BARS.glob("*.csv")):
+    for path in sorted(bars_dir.glob("*.csv")):
         name = path.stem
         if name in {"SPY", "QQQ", "SOXX", "IAU", "GLD"} or name.startswith("^") or "=" in name:
             continue
@@ -99,7 +95,9 @@ def simulate(data: dict[str, pd.DataFrame], ind: dict[str, pd.DataFrame], var: V
             if frac >= 0.999 or p["shares"] <= 1e-12:
                 del pos[t]
         pending_sell.clear()
-        eq_open = cash + sum(p["shares"] * (open_[i, t] if np.isfinite(open_[i, t]) else p["last"]) for t, p in pos.items())
+        eq_open = cash + sum(
+            p["shares"] * (open_[i, t] if np.isfinite(open_[i, t]) else p["last"]) for t, p in pos.items()
+        )
         for t, stop_frac, scale in pending_buy:
             px = open_[i, t]
             if t in pos or not np.isfinite(px) or stop_frac <= 0:
@@ -184,7 +182,9 @@ def stats(eq: pd.Series) -> dict[str, float]:
         "maxdd": dd.min() * 100,
         "calmar": cagr / abs(dd.min()),
         "peor_12m": roll.min() * 100,
-        "dd_2022": (eq["2022"] / eq["2022"].cummax() - 1).min() * 100 if "2022" in eq.index.year.astype(str) else float("nan"),
+        "dd_2022": (eq["2022"] / eq["2022"].cummax() - 1).min() * 100
+        if "2022" in eq.index.year.astype(str)
+        else float("nan"),
     }
 
 
@@ -208,8 +208,9 @@ def mix(parts: list[tuple[pd.Series, float]]) -> pd.Series:
     return pd.Series(out, index=frame.index)
 
 
-def main() -> None:
-    data = load()
+def run(bars_dir: Path) -> str:
+    """Informe Markdown del backtest de cartera."""
+    data = load(bars_dir)
     ind = indicators(data)
     spy = data["spy"]["close"]
     variants = [
@@ -234,7 +235,9 @@ def main() -> None:
     for label, sat in (("v12 adoptada: medio riesgo bajo SMA200", adopted), ("v12 sin regimen", plain)):
         for core, sat_w, defen in ((0.35, 0.30, 0.35), (0.4, 0.4, 0.2), (0.5, 0.3, 0.2), (0.6, 0.2, 0.2)):
             eq = mix([(spy_eq, core), (sat.reindex(spy_eq.index).ffill() / sat.iloc[0], sat_w), (cash_eq, defen)])
-            rows[f"Mezcla {int(core*100)} nucleo / {int(sat_w*100)} satelite ({label}) / {int(defen*100)} defensivo"] = stats(eq)
+            rows[
+                f"Mezcla {int(core * 100)} nucleo / {int(sat_w * 100)} satelite ({label}) / {int(defen * 100)} defensivo"
+            ] = stats(eq)
     table = pd.DataFrame(rows).T[["cagr", "vol", "maxdd", "calmar", "peor_12m"]].round(2)
     lines = [
         f"# Backtest de cartera ({start.date()} a {spy.index[-1].date()})",
@@ -247,14 +250,7 @@ def main() -> None:
     lines += [
         "",
         f"Satelite por momentum 12-1 (tercio superior) sobre SMA200, extension SMA50 <= 20 %, stop {STOP_MULT:g} x ATR (tope 30 %),",
-        f"Chandelier desde +1R. Caja y defensivo al {CASH_YIELD*100:g} % anual. Mensual, ejecucion a la apertura siguiente.",
+        f"Chandelier desde +1R. Caja y defensivo al {CASH_YIELD * 100:g} % anual. Mensual, ejecucion a la apertura siguiente.",
         "Limites: universo = S&P 500 actual (sesgo de supervivencia), sin F-Score, sin costos ni impuestos, en USD, un solo camino.",
     ]
-    text = "\n".join(lines)
-    print(text)
-    if len(sys.argv) > 1:
-        Path(sys.argv[1]).write_text(text + "\n", encoding="utf-8")
-
-
-if __name__ == "__main__":
-    main()
+    return "\n".join(lines)

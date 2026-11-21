@@ -572,3 +572,26 @@ def test_recortes_oportunistas_solo_en_rebote_y_con_presupuesto() -> None:
         down, cfg=shipped, today=TODAY, ledger={}, factor_tickers=("BBB",), cash_pct=0.0, drawdown_pct=None
     )
     assert none["summary"]["opportunistic_trims"] == []
+
+
+def test_convergencia_con_aporte_regular_y_recortes() -> None:
+    shipped = load_v11()
+    assert shipped is not None
+    allocation = {"core_pct": 0.0, "gold_pct": 0.0, "bond_pct": 0.0, "satellite_pct": 92.12, "defensive_pct": 0.0}
+    plan = v11.convergence_plan(shipped, allocation=allocation, stress_loss=39.4, equity_clp=39_752_707.0)
+    assert plan is not None and plan["monthly_contribution_clp"] == 1_500_000
+    only, trims = plan["only_contributions"], plan["with_trims"]
+    assert 30 <= only["targets"] <= 36 and 38 <= only["stress"] <= 46  # ~3 anos solo con aportes
+    assert trims["targets"] < only["targets"] and trims["stress"] < only["stress"]  # los recortes la acortan
+    assert 12 <= trims["stress"] <= 22
+    assert "Convergencia" in v11.convergence_line(plan)
+    # Sin aporte configurado no hay estimacion.
+    assert (
+        v11.convergence_plan(
+            shipped.model_copy(update={"monthly_contribution_clp": None}),
+            allocation=allocation,
+            stress_loss=39.4,
+            equity_clp=1e6,
+        )
+        is None
+    )

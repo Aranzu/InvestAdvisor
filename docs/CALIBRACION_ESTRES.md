@@ -1,24 +1,24 @@
 # Calibracion de los golpes de estres (2026-11-20)
 
-Script: `scripts/calibrar_estres.py` (offline, desde `cache/bars`). Canastas con igual ponderacion y rebalanceo diario; el factor IA
+Comando: `swing validar` (offline, desde `cache/bars`). Canastas con igual ponderacion y rebalanceo diario; el factor IA
 usa los 18 tickers de `config/factors.yaml` que tienen datos en el cache (faltan TSM, ARM y SPCX). Universo = S&P 500 **actual**
 (sesgo de supervivencia).
 
 | Canasta | Caida max | Peor 60 ruedas (pico a fondo) | Peor 20 ruedas | 2022 |
 |---|---:|---:|---:|---:|
 | Factor IA (2008+) | -61,7 % | -55,5 % | -37,0 % | -41,8 % |
-| Factor IA (2009+) | -48,8 % | -47,5 % | -37,0 % | -41,8 % |
+| Factor IA (2009+) | -42,5 % | -39,2 % | -37,0 % | -41,8 % |
 | Resto del S&P 500 (2009+) | -38,6 % | -38,6 % | -36,2 % | -20,4 % |
 | SPY (2009+) | -34,1 % | -34,1 % | -31,4 % | -25,4 % |
 | Tus otras posiciones (GROY, MELI, GOOGL, MUX, NU, DXCM) | -73,3 % | -66,1 % | -48,9 % | -37,5 % |
 
-**Episodio actual:** desde el maximo del 2026-10-06, el factor IA ya cayo **-47,3 %**, el resto del S&P 500 -1,0 % y SPY -11,0 %.
-El golpe supuesto de -45 % al factor ya se cumplio en seis semanas.
+**Episodio actual:** desde el maximo del 2026-10-06, el factor IA ya cayo **-38,9 %**, el resto del S&P 500 -0,7 % y SPY -11,0 %.
+(Una primera version de este calculo daba -47 %: el cache tenia SNDK sin ajustar por su split 8:1 y el dato inflaba la caida.)
 
 ## Golpes adoptados (`config/v11.yaml`)
 | Bloque | Golpe | Base |
 |---|---:|---|
-| Factor IA | -50 % | 2009+: -48,8 %; 2008: -61,7 %; episodio actual -47,3 % |
+| Factor IA | -50 % | 2009+: -42,5 %; 2022: -41,8 %; 2008: -61,7 % (pocos miembros); episodio actual -38,9 % y en curso |
 | Resto de acciones | -35 % | resto del S&P 500 2009+: -38,6 %; SPY -34,1 % (tus otras tienen mas cola: mineras y emergentes) |
 | Nucleo (ETF S&P 500) | -35 % | SPY 2009+: -34,1 % (2008: -53 %) |
 | Oro | -20 % | **supuesto**: no hay datos de oro en el cache |
