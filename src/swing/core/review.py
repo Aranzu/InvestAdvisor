@@ -545,20 +545,16 @@ def render_review(
             + (f"; sobre su peso maximo: {waiting}" if waiting else "")
             + ". Se sugiere en cuanto haya un rebote."
         )
+    ladder_rows: list[str] = []
     for item in v11_rows:
         ladder = [t for t in (item.get("trim_ladder") or []) if isinstance(t, Mapping)]
-        if not ladder:
-            continue
         raw = volumes.get(str(item.get("ticker")))
-        legs = []
-        for leg in ladder:
-            shares = f"{float(raw) * float(leg['fraction']):.2f} acciones a " if isinstance(raw, (int, float)) else ""
-            legs.append(f"{shares}{float(leg['price']):,.2f} (+{float(leg['step_pct']):g} %)")
-        steps.append(
-            f"Escalera opcional de ordenes limite para el exceso de {item.get('ticker')} (cubre un rebote violento; vende solo el exceso "
-            f"hasta {float(item.get('trim_to_pct') or 0.0):g} %, no la posicion): " + "; ".join(legs) + ". "
-            "Recalculala en cada review; el exceso baja solo si se ejecutan."
-        )
+        for number, leg in enumerate(ladder, start=1):
+            shares = f"{float(raw) * float(leg['fraction']):.2f}" if isinstance(raw, (int, float)) else "-"
+            ladder_rows.append(
+                f"| {item.get('ticker')} | {number} | {shares} | {float(leg['price']):,.2f} | +{float(leg['step_pct']):g} % | "
+                f"{float(item.get('trim_to_pct') or 0.0):g} % |"
+            )
     plan = summary.get("contribution")
     contribution = contribution_line(plan) if isinstance(plan, Mapping) else ""
     if contribution:
@@ -573,6 +569,16 @@ def render_review(
         steps.append(f"Split detectado: {', '.join(summary['splits'])}; revisa cantidades y precio de entrada.")
     lines += [f"- {step}" for step in steps]
     lines.append("")
+    if ladder_rows:
+        lines += [
+            "**Escalera opcional de ordenes limite de venta del exceso de peso** (cubre un rebote violento; vende solo el exceso hasta "
+            "el peso de recorte, nunca la posicion entera; recalculala en cada review y cancela las ordenes anteriores):",
+            "",
+            "| Posicion | Tramo | Acciones | Precio limite | Sobre hoy | Peso tras vender todo |",
+            "|---|---:|---:|---:|---:|---:|",
+            *ladder_rows,
+            "",
+        ]
     if deviation_lines:
         lines += ["**Desvios de la estrategia (compras desde el inicio de v11):**", ""]
         lines += [f"- {entry}" for entry in deviation_lines]
