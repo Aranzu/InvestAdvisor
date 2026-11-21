@@ -54,6 +54,8 @@ Lanza todo **en el mismo mensaje**, para que corra en paralelo:
 - **Hallazgo extraordinario** (CEO, investigación, fraude, demanda): busca la **fuente primaria**
   (comunicado de la empresa, 8-K) y una segunda fuente. Si es una demanda, confirma su fecha y si es
   nueva. Sin corroborar, la convicción es 4 y no cambia órdenes.
+- Las posiciones **ESTANCADAS** (60+ ruedas y menos de +5 % sobre la entrada, sin alarma) piden un veredicto de tesis escrito en su bloque
+  (¿sigue el motivo de la compra? ¿qué la invalida?); no se venden por el tiempo.
 - Si más del 30 % de las posiciones activan la alarma de −20 % el mismo día, escribe **un solo veredicto por causa
   común** y detalla solo lo particular de cada una.
 - Si stats y fuente difieren > 5 % relativo o 100 pb, manda la fuente; anota la discrepancia.

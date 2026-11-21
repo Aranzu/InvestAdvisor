@@ -88,6 +88,17 @@ usan la misma escalera con ese porcentaje de la posicion.
   (F-Score < 5, FCF negativo dos trimestres, guia rebajada o evento material) se sale; si no, se mantiene hasta el
   stop duro.
 
+- **Posiciones que no despegan (estancadas):** el Chandelier solo actua desde +1R, asi que una posicion que nunca sube queda con el stop
+  inicial (5 x ATR, hasta 30 %). `swing backtest-exits --solutions` (`docs/BACKTEST_SALIDAS_ESTANCADAS.md`, ~63.000 entradas) probo un stop de
+  tiempo (60/90 ruedas), salidas por la SMA50 o SMA200, el canal de minimos de 10/20 ruedas (Tortugas) y endurecer el stop de las que estan en
+  perdida. **Todas recortan la cola** (el peor 5 % mejora de -15,2 % a -11 %/-14 %) y mejoran a las que nunca subieron (de -8,0 % a -4,4 % con la SMA50),
+  **pero cuestan retorno** (de -0,2 a -2,5 puntos por operacion, todas significativas) porque expulsan tambien a las que luego despegan (+14,6 % a
+  +7 %/+14 %). Ninguna mejora el retorno por unidad de cola. **Por eso no hay salida automatica por tiempo o SMA**: una posicion con 60+ ruedas y
+  menos de +5 % sobre la entrada (sin alarma de -20 %) queda **ESTANCADA** y pide un veredicto de tesis escrito, igual que la alarma, sin vender
+  por ello (`stagnation_sessions`, `stagnation_max_ret_pct`). La opcion automatica de menor costo es un stop de tiempo de 90 ruedas con +5 %
+  (-0,24 puntos por operacion). Limite: el universo es el S&P 500 actual, que no incluye a los que se cayeron del indice, justo la cola que
+  un stop de tiempo busca evitar.
+
 ## Factor IA
 - Mapa (21 tickers): AMD, NVDA, AVGO, ASML, MU, SNDK, AMAT, TSM, ARM, MRVL, QCOM, INTC, KLAC, LRCX, SNPS, CDNS,
   ANET, VRT, SMCI, DELL y SPCX (`config/factors.yaml`). Semiconductores y equipos cuentan **dentro** del factor.

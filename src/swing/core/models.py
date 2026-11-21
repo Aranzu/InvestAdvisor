@@ -149,6 +149,10 @@ class V11Config(StrictModel):
     defensive_drawdown_pct: float = Field(gt=0.0, le=100.0)
     alarm_loss_pct: float = Field(gt=0.0, le=100.0)
     alarm_review_sessions: int = Field(ge=1, le=60)
+    # Estancamiento: tras N ruedas desde la primera entrada, con el retorno sobre la entrada bajo ``stagnation_max_ret_pct`` y sin
+    # estar en alarma de -20 %, la posicion pide un veredicto de tesis escrito (no se vende por esto). ``None`` = apagado.
+    stagnation_sessions: int | None = Field(default=None, ge=5, le=500)
+    stagnation_max_ret_pct: float = Field(default=5.0, ge=-100.0, le=1000.0)
     breakeven_r: float | None = Field(default=None, gt=0.0, le=100.0)
     trailing_atr_mult: float = Field(default=3.0, gt=0.0, le=20.0)
     trailing_start_r: float = Field(default=1.5, gt=0.0, le=100.0)

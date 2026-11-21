@@ -565,6 +565,12 @@ def render_review(
     alarms = [str(row.get("ticker")) for row in v11_rows if STATUS_ALARM in (row.get("flags") or [])]
     if alarms:
         steps.append(f"Veredicto de tesis escrito para la alarma de -20 %: {', '.join(alarms)}.")
+    stagnant = [str(row.get("ticker")) for row in v11_rows if "ESTANCADA" in (row.get("flags") or [])]
+    if stagnant:
+        steps.append(
+            f"Estancadas (veredicto de tesis escrito; no se vende por el tiempo): {', '.join(stagnant)}. "
+            "El backtest de salidas muestra que un stop de tiempo recorta la cola pero cuesta retorno."
+        )
     if summary.get("splits"):
         steps.append(f"Split detectado: {', '.join(summary['splits'])}; revisa cantidades y precio de entrada.")
     lines += [f"- {step}" for step in steps]

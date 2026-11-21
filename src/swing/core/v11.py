@@ -25,6 +25,7 @@ STATUS_OVERWEIGHT = "SOBRE_PESO"
 STATUS_OVERRISK = "SOBRE_RIESGO"
 STATUS_ALARM = "ALARMA_REEVALUAR"
 STATUS_AVG_DOWN = "PROMEDIO_A_LA_BAJA"
+STATUS_STAGNANT = "ESTANCADA"
 STATUS_OK = "OK"
 
 ANCHOR_ENTRY = "entry"
@@ -278,6 +279,16 @@ def evaluate(
         averaged = str(item.get("averaged_down") or "").lower() == "si"
         avg_lot = f"{item.get('avg_down_lot_date') or '?'} a {item.get('avg_down_lot_price')}" if averaged else None
         touched = price <= stop
+        first_entry = _first_entry_date(item.get("first_entry"))
+        held_sessions = calendar.sessions_between(first_entry, today) if first_entry is not None else None
+        stagnant = (
+            cfg.stagnation_sessions is not None
+            and held_sessions is not None
+            and held_sessions >= cfg.stagnation_sessions
+            and ret_entry is not None
+            and -cfg.alarm_loss_pct < ret_entry < cfg.stagnation_max_ret_pct
+            and not touched
+        )
         overweight = weight > cfg.max_weight_hold_pct
         overrisk = risk_pct > cfg.risk_per_position_pct
         flags = [
@@ -288,6 +299,7 @@ def evaluate(
                 (STATUS_OVERRISK, overrisk),
                 (STATUS_ALARM, alarm),
                 (STATUS_AVG_DOWN, averaged),
+                (STATUS_STAGNANT, stagnant),
             )
             if on
         ]
@@ -316,6 +328,7 @@ def evaluate(
                 "risk_pct": risk_pct,
                 "max_open_weight_pct": max_open_weight,
                 "value_clp": value_clp,
+                "held_sessions": held_sessions,
                 "trim_mode": "order" if cfg.overweight_orders else "suggest",
                 "above_sma20": (_num(item.get("price_vs_sma20_pct")) or 0.0) > 0.0
                 if item.get("price_vs_sma20_pct") is not None
@@ -464,6 +477,7 @@ def evaluate(
         "alarms": [r["ticker"] for r in rows if STATUS_ALARM in r["flags"]],
         "overweight": [r["ticker"] for r in rows if STATUS_OVERWEIGHT in r["flags"]],
         "overrisk": [r["ticker"] for r in rows if STATUS_OVERRISK in r["flags"]],
+        "stagnant": [r["ticker"] for r in rows if STATUS_STAGNANT in r["flags"]],
         "avg_down": [f"{r['ticker']} ({r['avg_down_lot']})" for r in rows if STATUS_AVG_DOWN in r["flags"]],
         "reentry_wait": [f"{ticker} (faltan {left} sesiones)" for ticker, left in sorted(reentry_wait.items())],
         "buy_blocks": blocks,
@@ -715,6 +729,16 @@ def convergence_line(plan: Mapping[str, Any] | None) -> str:
     if plan.get("with_trims"):
         text += f"; con recortes de {trim:,.0f} CLP/mes: {fmt(plan.get('with_trims'))}"
     return text + "."
+
+
+def _first_entry_date(value: Any) -> dt.date | None:
+    """Fecha de la primera entrada (texto ``AAAA-MM-DD`` del stats), o ``None``."""
+    if isinstance(value, dt.date):
+        return value
+    try:
+        return dt.date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
 
 
 def _bucket_gaps(allocation: Mapping[str, Any] | None) -> list[dict[str, Any]]:

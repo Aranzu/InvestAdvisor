@@ -622,3 +622,29 @@ def test_reduccion_elegida_por_el_usuario_usa_la_escalera_sin_exceso_de_peso() -
     assert [round(leg["price"], 2) for leg in aaa["trim_ladder"]] == [108.0, 115.0, 125.0]
     assert aaa["trim_after_pct"] == pytest.approx(5.0 * 0.67)
     assert bbb["trim_ladder"] == [] and bbb["trim_reason"] is None  # sin reduccion elegida ni sobrepeso
+
+
+def test_estancamiento_pide_veredicto_sin_vender() -> None:
+    shipped = load_v11()
+    assert shipped is not None
+    assert shipped.stagnation_sessions == 60 and shipped.stagnation_max_ret_pct == 5.0
+
+    def row(ticker: str, price: float, first_entry: str) -> dict[str, object]:
+        return {**_pos(ticker, price, 100.0, weight=5.0), "first_entry": first_entry}
+
+    # Hoy (2026-11-16) hay > 60 ruedas desde 2026-05-01. AAA: +2 %, estancada. BBB: +20 %, no. CCC: -25 %, alarma (no estancada).
+    # DDD: entro hace pocos dias, no. EEE: -4 %, estancada.
+    rows = [
+        row("AAA", 102.0, "2026-05-01"),
+        row("BBB", 120.0, "2026-05-01"),
+        row("CCC", 75.0, "2026-05-01"),
+        row("DDD", 99.0, "2026-11-10"),
+        row("EEE", 96.0, "2026-05-01"),
+    ]
+    out = v11.evaluate(rows, cfg=shipped, today=TODAY, ledger={}, factor_tickers=(), cash_pct=20.0, drawdown_pct=None)
+    assert out["summary"]["stagnant"] == ["AAA", "EEE"]
+    by_ticker = {r["ticker"]: r for r in out["positions"]}
+    assert v11.STATUS_STAGNANT not in by_ticker["CCC"]["flags"] and v11.STATUS_ALARM in by_ticker["CCC"]["flags"]
+    from swing.core.review import build_orders
+
+    assert build_orders(out["positions"], []) == []  # estancada no genera ordenes de venta

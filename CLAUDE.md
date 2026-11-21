@@ -27,7 +27,7 @@ es asesoria financiera personalizada.
   tercio superior; SPY bajo su SMA200: compras a **medio riesgo** (ya no se bloquean) y el aporte va a caja.
 - **Capa 3, salidas:** stop duro tocado => vender 100 % la sesion siguiente (R10); trailing Chandelier de 5xATR14
   desde +1R sobre tu entrada (sin break-even; ver `docs/ESTRATEGIA_v11.md`); alarma a -20 % desde la entrada =>
-  re-evaluar la tesis en 5 sesiones; promedio a la baja (R9) y re-entrada tras un stop (R11, 10 sesiones) se avisan.
+  re-evaluar la tesis en 5 sesiones; posicion **ESTANCADA** (60+ ruedas y < +5 %, sin alarma) => veredicto de tesis escrito, sin vender; promedio a la baja (R9) y re-entrada tras un stop (R11, 10 sesiones) se avisan.
 - Las posiciones previas a v11 reciben un stop nuevo desde la primera sesion v11 (`state/v11_ledger.json`, solo se
   escribe desde `start_date`).
 - `review` lista como **desvio** toda compra (abierta o cerrada el mismo dia) desde `start_date` hecha con compras bloqueadas.

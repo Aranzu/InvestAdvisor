@@ -42,6 +42,11 @@ defensive_drawdown_pct: 15
 # Alarma desde la entrada: obliga a re-evaluar la tesis dentro de N sesiones.
 alarm_loss_pct: 20
 alarm_review_sessions: 5
+# Estancamiento: una posicion con 60+ ruedas desde su primera entrada y menos de +5 % sobre tu entrada (y sin alarma de -20 %)
+# pide un veredicto de tesis escrito. No es una salida: el backtest (`swing backtest-exits --solutions`) mostro que un stop de
+# tiempo o una salida por SMA/canal recorta la cola pero cuesta retorno y expulsa tambien a las que luego despegan.
+stagnation_sessions: 60
+stagnation_max_ret_pct: 5
 # Proteccion de ganancias, medida desde la ENTRADA real (sin entrada, desde el ancla) y en multiplos de R
 # (R = distancia del ancla a su stop inicial). Una posicion en perdida no activa nada.
 #  - Trailing Chandelier: desde +trailing_start_r, maximo de 20 ruedas - trailing_atr_mult x ATR14 (solo sube).

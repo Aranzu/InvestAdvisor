@@ -92,6 +92,7 @@ PRESETS: dict[str, dict[str, Any]] = {
 EXIT_HORIZON = 0
 EXIT_INITIAL = 1
 EXIT_PROTECTIVE = 2
+EXIT_OVERLAY = 3
 
 AFTER_SESSIONS = 40
 """Ruedas despues de la salida con las que se mide si la salida fue prematura."""
@@ -104,6 +105,45 @@ MIN_HISTORY = 260
 
 GLITCH_DAILY_MOVE = 0.45
 """Un salto diario mayor se trata como dato defectuoso (split sin ajustar) y excluye la entrada."""
+
+
+@dataclass(frozen=True, slots=True)
+class Overlay:
+    """Reglas de salida adicionales para posiciones que **no despegan** (el Chandelier solo actua desde +1R).
+
+    Todas se evaluan al cierre y, si se cumplen, se vende a la apertura siguiente. ``min_held`` evita salir en las primeras ruedas.
+    """
+
+    time_stop_sessions: int | None = None
+    """Tras N ruedas, sale si el retorno acumulado sobre la entrada es menor que ``time_stop_min_ret``."""
+    time_stop_min_ret: float = 0.0
+    sma_exit: str | None = None
+    """``"sma50"`` o ``"sma200"``: sale si el cierre queda bajo esa media ``sma_confirm`` cierres seguidos."""
+    sma_confirm: int = 1
+    donchian: int | None = None
+    """10 o 20: sale si el cierre queda bajo el minimo de las ``donchian`` ruedas previas (canal de las Tortugas)."""
+    tighten_after: int | None = None
+    """Tras N ruedas con el cierre bajo la entrada, el stop pasa a ``high_20 - tighten_mult x ATR``."""
+    tighten_mult: float = 3.0
+    min_held: int = 20
+
+
+#: Variantes con reglas extra: la configuracion base es la de ``adoptada`` y se suma el ``Overlay``.
+OVERLAYS: dict[str, Overlay] = {
+    "t60_0": Overlay(time_stop_sessions=60, time_stop_min_ret=0.0),
+    "t60_5": Overlay(time_stop_sessions=60, time_stop_min_ret=0.05),
+    "t90_5": Overlay(time_stop_sessions=90, time_stop_min_ret=0.05),
+    "sma50_1": Overlay(sma_exit="sma50", sma_confirm=1),
+    "sma50_2": Overlay(sma_exit="sma50", sma_confirm=2),
+    "sma200_1": Overlay(sma_exit="sma200", sma_confirm=1),
+    "don10": Overlay(donchian=10),
+    "don20": Overlay(donchian=20),
+    "apretar_40": Overlay(tighten_after=40, tighten_mult=3.0),
+    "combo_t60_don20": Overlay(time_stop_sessions=60, time_stop_min_ret=0.05, donchian=20),
+}
+
+for _name in OVERLAYS:
+    PRESETS[_name] = dict(PRESETS["adoptada"])
 
 
 def variant_config(base: V11Config, name: str) -> V11Config:
@@ -124,6 +164,9 @@ class Bars:
     atr: np.ndarray
     high_20: np.ndarray
     sma200: np.ndarray
+    sma50: np.ndarray | None = None
+    low_10: np.ndarray | None = None
+    low_20: np.ndarray | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,7 +190,34 @@ def _after(bars: Bars, exit_idx: int, exit_price: float) -> float:
     return float(bars.close[idx] / exit_price - 1.0)
 
 
-def simulate_trade(bars: Bars, i0: int, cfg: V11Config | None, horizon: int) -> TradeResult | None:
+def _overlay_hit(bars: Bars, overlay: Overlay, j: int, j0: int, entry: float, price: float) -> bool:
+    """``True`` si el cierre de la rueda ``j`` dispara una regla extra del ``overlay``."""
+    held = j - j0
+    if overlay.time_stop_sessions is not None and held >= overlay.time_stop_sessions:
+        if price / entry - 1.0 < overlay.time_stop_min_ret:
+            return True
+    if held < overlay.min_held:
+        return False
+    if overlay.sma_exit is not None:
+        series = bars.sma50 if overlay.sma_exit == "sma50" else bars.sma200
+        if series is not None and all(
+            np.isfinite(series[k]) and bars.close[k] < series[k] for k in range(j - overlay.sma_confirm + 1, j + 1)
+        ):
+            return True
+    if overlay.donchian is not None:
+        low = bars.low_10 if overlay.donchian == 10 else bars.low_20
+        if low is not None and np.isfinite(low[j - 1]) and price < low[j - 1]:
+            return True
+    if overlay.tighten_after is not None and held >= overlay.tighten_after and price < entry:
+        atr_abs, top = float(bars.atr[j]), float(bars.high_20[j])
+        if np.isfinite(top) and atr_abs > 0.0 and price <= top - overlay.tighten_mult * atr_abs:
+            return True
+    return False
+
+
+def simulate_trade(
+    bars: Bars, i0: int, cfg: V11Config | None, horizon: int, overlay: Overlay | None = None
+) -> TradeResult | None:
     """Una operacion: senal en la rueda ``i0``, entrada a la apertura siguiente, ``horizon`` ruedas maximo.
 
     ``cfg=None`` es mantener sin stop. Devuelve ``None`` si no hay ``horizon`` ruedas completas o si falta un dato.
@@ -197,6 +267,17 @@ def simulate_trade(bars: Bars, i0: int, cfg: V11Config | None, horizon: int) -> 
             sessions_held=j - j0,
         )
         prior = result.stop
+        if overlay is not None and price > result.stop and _overlay_hit(bars, overlay, j, j0, entry, price):
+            exit_idx, exit_price = (j + 1, float(bars.open[j + 1])) if j + 1 < n else (j, price)
+            return TradeResult(
+                exit_idx,
+                exit_price,
+                exit_price / entry - 1.0,
+                exit_idx - j0,
+                peak / entry - 1.0,
+                EXIT_OVERLAY,
+                _after(bars, exit_idx, exit_price),
+            )
         if price <= result.stop:
             # R10: se vende a la apertura de la rueda siguiente (el gap cuenta).
             if j + 1 < n:
@@ -341,7 +422,7 @@ def run_ticker(
     signal: list[int] = []
     atr_pct: list[float] = []
     for i0 in signal_indices(bars, step, horizon, trend_filter=trend_filter):
-        results = [simulate_trade(bars, i0, cfg, horizon) for _, cfg in variants]
+        results = [simulate_trade(bars, i0, cfg, horizon, OVERLAYS.get(name)) for name, cfg in variants]
         if any(r is None for r in results):
             continue
         signal.append(i0)

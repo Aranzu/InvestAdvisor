@@ -17,7 +17,7 @@ import pandas as pd
 
 from swing.adapters.cache import BarsCache
 from swing.core import exit_backtest as bt
-from swing.core.indicators import atr, highest, sma
+from swing.core.indicators import atr, highest, lowest, sma
 from swing.core.models import V11Config
 
 #: Variantes del informe principal (``sin_stop`` es el benchmark de mantener sin ninguna regla de salida).
@@ -63,6 +63,9 @@ def load_bars(cache_dir: Path, tickers: Sequence[str]) -> tuple[list[bt.Bars], l
                 atr=atr(high, low, close, 14).to_numpy(float),
                 high_20=highest(high, 20).to_numpy(float),
                 sma200=sma(close, 200).to_numpy(float),
+                sma50=sma(close, 50).to_numpy(float),
+                low_10=lowest(low, 10).to_numpy(float),
+                low_20=lowest(low, 20).to_numpy(float),
             )
         )
     return out, missing
@@ -450,6 +453,111 @@ def run_report(
             stock_series, base, step=step, horizon=horizons[0], trend=trend_filter, workers=workers
         )
         out.append("")
+    return "\n".join(out)
+
+
+SOLUTIONS_LABELS = {
+    "adoptada": "Adoptada (Chandelier desde +1R)",
+    "t60_0": "Stop de tiempo: 60 ruedas, retorno < 0 %",
+    "t60_5": "Stop de tiempo: 60 ruedas, retorno < +5 %",
+    "t90_5": "Stop de tiempo: 90 ruedas, retorno < +5 %",
+    "sma50_1": "Cierre bajo SMA50",
+    "sma50_2": "2 cierres bajo SMA50",
+    "sma200_1": "Cierre bajo SMA200",
+    "don10": "Canal: cierre bajo el minimo de 10 ruedas",
+    "don20": "Canal: cierre bajo el minimo de 20 ruedas",
+    "apretar_40": "Endurecer: tras 40 ruedas en perdida, 3 x ATR bajo el maximo de 20",
+    "combo_t60_don20": "Combo: stop de tiempo 60/+5 % + canal de 20",
+}
+
+
+def run_solutions_report(
+    *,
+    cache_dir: Path,
+    tickers: Sequence[str],
+    base: V11Config,
+    horizon: int = 126,
+    step: int = 21,
+    trend_filter: bool = True,
+    workers: int = 8,
+) -> str:
+    """Informe de reglas de salida para posiciones que **no despegan** (el Chandelier solo actua desde +1R)."""
+    series, missing = load_bars(cache_dir, [*tickers, "SPY"])
+    stock_series = [b for b in series if b.ticker != "SPY"]
+    names = ["adoptada", *bt.OVERLAYS]
+    variants: list[tuple[str, V11Config | None]] = [(name, bt.variant_config(base, name)) for name in names]
+    data = collect(stock_series, variants, step=step, horizon=horizon, trend_filter=trend_filter, workers=workers)
+    out = [
+        "# Salidas para posiciones que no despegan",
+        "",
+        f"Generado {dt.datetime.now():%Y-%m-%d %H:%M}. {len(stock_series)} tickers del S&P 500 (faltan: {len(missing)}), horizonte "
+        f"{horizon} ruedas, una entrada por ticker cada {step} ruedas sobre su SMA200, misma base que `backtest-exits`.",
+        "",
+        "El Chandelier de la estrategia solo actua desde +1R; una posicion que nunca sube queda con el stop inicial (5 x ATR, hasta 30 %). "
+        "Aqui se mide que reglas extra la sacan antes **sin dañar** el resto. Misma simulacion: se evalua al cierre y se vende a la "
+        "apertura siguiente. Sin costos; universo con sesgo de supervivencia; exploratorio.",
+        "",
+    ]
+    if not data["n"]:
+        return "\n".join([*out, "Sin operaciones."])
+    cols = data["columns"]
+    labels = {n: SOLUTIONS_LABELS.get(n, n) for n in names}
+    never = cols["adoptada"]["mfe"] < 0.10  # nunca subio +10 % a cierre en el caso base
+    cluster = _months(data["signal"])
+    n_never = int(never.sum())
+    out += [
+        f"{data['n']:,} entradas pareadas; **{n_never:,} ({n_never / data['n'] * 100:.0f} %) nunca subieron +10 %** en el caso base "
+        "(el grupo que el Chandelier no protege).",
+        "",
+        "## Todas las operaciones",
+        "",
+        "| Variante | Retorno medio | Mediana | Aciertos | Peor 5 % | Perdidas > 20 % | Ruedas en mercado | Salidas por la regla extra | "
+        "Dif. vs adoptada (IC 95 %) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for name in names:
+        c = cols[name]
+        s = bt.summarize(**c)
+        extra = float((c["kind"] == bt.EXIT_OVERLAY).mean())
+        if name == "adoptada":
+            diff = "-"
+        else:
+            point, lo, hi = bt.cluster_bootstrap_diff(c["ret"], cols["adoptada"]["ret"], cluster)
+            diff = f"{_pct(point, 2, True)} [{_pct(lo, 2, True)}; {_pct(hi, 2, True)}]" + (
+                " **" if lo > 0 or hi < 0 else ""
+            )
+        out.append(
+            f"| {labels[name]} | {_pct(s['mean'], signed=True)} | {_pct(s['median'], signed=True)} | {_pct(s['win_rate'], 0)} | "
+            f"{_pct(s['p5'], signed=True)} | {_pct(s['loss_over_20'], 1)} | {s['mean_held']:.0f} | {_pct(extra, 0)} | {diff} |"
+        )
+    out += [
+        "",
+        "## Solo las posiciones que nunca subieron +10 %",
+        "",
+        "| Variante | Retorno medio | Mediana | Aciertos | Peor 5 % | Perdidas > 20 % | Ruedas en mercado |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for name in names:
+        c = {k: v[never] for k, v in cols[name].items()}
+        s = bt.summarize(**c)
+        out.append(
+            f"| {labels[name]} | {_pct(s['mean'], signed=True)} | {_pct(s['median'], signed=True)} | {_pct(s['win_rate'], 0)} | "
+            f"{_pct(s['p5'], signed=True)} | {_pct(s['loss_over_20'], 1)} | {s['mean_held']:.0f} |"
+        )
+    out += [
+        "",
+        "## Las que si despegan (mfe >= +10 %): lo que cuesta la regla extra",
+        "",
+        "| Variante | Retorno medio | Mediana | Aciertos |",
+        "|---|---:|---:|---:|",
+    ]
+    for name in names:
+        c = {k: v[~never] for k, v in cols[name].items()}
+        s = bt.summarize(**c)
+        out.append(
+            f"| {labels[name]} | {_pct(s['mean'], signed=True)} | {_pct(s['median'], signed=True)} | {_pct(s['win_rate'], 0)} |"
+        )
+    out += ["", "_No es asesoria financiera personalizada._"]
     return "\n".join(out)
 
 

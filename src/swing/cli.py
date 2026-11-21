@@ -627,6 +627,12 @@ def backtest_exits(
     grid: Annotated[
         bool, typer.Option("--grid", help="Agrega la tabla de sensibilidad break-even x porcentaje.")
     ] = False,
+    solutions: Annotated[
+        bool,
+        typer.Option(
+            "--solutions", help="Prueba reglas extra para posiciones que no despegan (tiempo, SMA, canal, endurecer)."
+        ),
+    ] = False,
     workers: Annotated[int, typer.Option("--workers", min=1, max=32, help="Procesos en paralelo.")] = 8,
     out: Annotated[
         Path | None, typer.Option("--out", help="Archivo de salida (por defecto output/backtest_salidas_*.md).")
@@ -658,16 +664,27 @@ def backtest_exits(
     typer.echo(
         f"backtest de salidas: {len(universe)} tickers, horizontes {horizon_list}, una entrada cada {step} ruedas"
     )
-    report = exit_backtest.run_report(
-        cache_dir=root,
-        tickers=universe,
-        base=v11,
-        horizons=horizon_list,
-        step=step,
-        trend_filter=trend_filter,
-        workers=workers,
-        grid=grid,
-    )
+    if solutions:
+        report = exit_backtest.run_solutions_report(
+            cache_dir=root,
+            tickers=universe,
+            base=v11,
+            horizon=horizon_list[0],
+            step=step,
+            trend_filter=trend_filter,
+            workers=workers,
+        )
+    else:
+        report = exit_backtest.run_report(
+            cache_dir=root,
+            tickers=universe,
+            base=v11,
+            horizons=horizon_list,
+            step=step,
+            trend_filter=trend_filter,
+            workers=workers,
+            grid=grid,
+        )
     target = out if out is not None else _output_dir() / f"backtest_salidas_{dt.datetime.now():%Y%m%d-%H%M%S}.md"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(report, encoding="utf-8")

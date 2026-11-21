@@ -916,6 +916,7 @@ def v11_panel_lines(v11: Mapping[str, object]) -> list[str]:
         ("Alarma desde la entrada (re-evaluar tesis)", "alarms"),
         ("Sobre peso maximo (recorte)", "overweight"),
         ("Sobre riesgo por posicion", "overrisk"),
+        ("Estancadas (60+ ruedas y poco retorno: veredicto de tesis escrito, no se vende por esto)", "stagnant"),
     ):
         names = [str(x) for x in _list(summary.get(key))]
         if names:
