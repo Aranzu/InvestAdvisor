@@ -30,16 +30,19 @@ Una cartera que es casi todo acciones pierde ~30-35 % en el peor caso historico,
 defensivo y caja. Con **nucleo 35 + satelite 30 (factor IA <= 20 de ese total) + defensivo 20 + caja 10-15** el estres da ~28 %:
 el tope se fijo en **30 %**. Hoy la cartera da ~39 %.
 
-## Cuanto tarda en converger sin vender el satelite (aportes a defensivo primero y luego nucleo)
-Con tus depositos de jun-nov 2026 (45,1 M CLP en el periodo; mediana mensual ~6 M) y los precios de hoy:
-| Aporte mensual | Estres <= 30 % | Objetivos (defensivo 20 %, nucleo 35 %) |
+## Cuanto tarda en converger (aporte regular de 1,5 M CLP al mes; aportes a defensivo primero y luego nucleo)
+Tus depositos de jun-nov 2026 fueron mayores (45,1 M en el periodo, incluidos aportes extraordinarios), pero el aporte regular es de
+~1,5 M al mes. Con los precios de hoy:
+| Venta mensual del satelite (recortes oportunistas) | Estres <= 30 % | Objetivos (defensivo 20 %, nucleo 35 %) |
 |---|---:|---:|
-| 4 M CLP | mes 16 | mes 13 |
-| 6 M CLP | mes 11 | mes 9 |
-| 8 M CLP | mes 8 | mes 7 |
+| 0 (solo aportes) | mes 42 | mes 33 |
+| 0,75 M | mes 18 | mes 16 |
+| 1,5 M | mes 11 | mes 11 |
+| 3 M | mes 7 | mes 6 |
 
-Los recortes oportunistas del satelite lo acortan. Los calculos suponen precios constantes y un defensivo mitad oro (-20 %) y mitad
-renta fija (-3 %).
+Solo con aportes la convergencia tarda unos 3 anos. Vender un 2 % del satelite al mes (~0,75 M) en rebotes la deja en ~16-18 meses sin
+vender de golpe. Llevar el estres a 30 % hoy exigiria vender ~11,9 M (30 % del patrimonio). Los calculos suponen precios constantes y un
+defensivo mitad oro (-20 %) y mitad renta fija (-3 %).
 
 ## Limites
 - El oro y la renta fija son supuestos; con datos reales de un ETF de oro y de bonos se afina el defensivo.
