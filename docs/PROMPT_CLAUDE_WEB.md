@@ -25,7 +25,7 @@ ordenes.
 | R1 | Riesgo por posicion al **abrir** (peso = riesgo / distancia al stop, maximo 8 %). En abiertas solo avisa | 1 % del patrimonio |
 | R2 | Stop duro | el menor entre 30 % y 5 x ATR14 bajo el ancla; solo sube |
 | R3 | Presupuesto de perdida en estres (peso por bloque x golpe: factor IA 50 %, resto de acciones 35 %, ETF amplio 35 %, oro 20 %, renta fija 3 %) | <= 30 % del patrimonio; sobre el tope: sin compras en el satelite y el aporte al defensivo y al nucleo, **sin ventas forzadas**. El riesgo abierto solo informa |
-| R4b | Peso maximo en mantencion | 10 %: **no es orden**; el review sugiere recortes oportunistas semanales (hasta 2 %/mes del valor del satelite, solo posiciones que cierran sobre su SMA20; sobrepeso primero y luego el factor IA si supera su tope), sin plazo |
+| R4b | Peso maximo en mantencion | 10 % (recorte a 8 %): **no es orden**. El review sugiere (a) recortes oportunistas semanales (hasta 2 %/mes del valor del satelite, solo posiciones que cierran sobre su SMA20; sobrepeso primero y luego el factor IA si supera su tope) y (b) una **escalera opcional de ordenes limite del exceso** (no de la posicion) a +8 %, +15 % y +25 % sobre el precio de hoy, para cubrir un rebote violento. Sin plazo |
 | R5 | Posiciones | <= 12 (sobre el tope: sin posiciones nuevas) |
 | R6 | Caja objetivo | 10 %, **blanda** (solo informa) |
 | R7 | Tema o sector | <= 25 %: bloquea compras, sin ventas |
@@ -34,9 +34,9 @@ ordenes.
 | R10 | Cierre bajo el stop duro | **vender 100 % la sesion siguiente**, sin excepcion por tesis |
 | R11 | Re-entrada tras un stop | no antes de 10 sesiones; SMA50 recuperada y RS 3M > 0 |
 | Trailing | desde +1R sobre tu entrada (R = distancia del ancla a su stop inicial): maximo de 20 ruedas - 5 x ATR14, solo sube. No hay break-even ni ganancia asegurada | |
-| Alarma | -20 % desde la **entrada real**: re-evaluar la tesis en 5 sesiones | |
-| R12 | Destino del aporte | con bloqueo general (estres, defensivo) o SPY bajo SMA200: 100 % a caja; si no, 50 % a caja bajo su objetivo y el resto a posiciones fuera del factor IA, en OK y con cupo |
-| Estructura | objetivo: nucleo (ETF S&P 500) 35 %, satelite ~30 %, defensivo (oro y renta fija) 20 %, caja 10-15 %; los aportes van primero al defensivo y al nucleo; compras fuera de las reglas solo desde un bolsillo libre de 3 % del patrimonio | |
+| Alarma | -20 % desde la **entrada real**: re-evaluar la tesis en 5 sesiones. Si mas del 30 % de las posiciones la activan el mismo dia, **un solo veredicto por causa comun** y solo lo particular de cada una | |
+| R12 | Destino del aporte mensual (regular: 1,5 M CLP) | con objetivos de nucleo y defensivo sin cumplir: 50 % a caja mientras este bajo 10 % y el resto primero al **defensivo** y luego al **nucleo**; el satelite no recibe aportes con un bloqueo general o el regimen en contra. Sin objetivos pendientes: posiciones fuera del factor IA, en OK y con cupo |
+| Estructura | objetivo: nucleo (ETF S&P 500) 35 %, satelite ~30 %, defensivo (oro y renta fija) 20 %, caja 10-15 %. Los ETF de nucleo, oro y renta fija no llevan stop, alarma ni peso maximo y **nunca son desvio**. Instrumentos en XTB segun sus fichas (verificar ticker y moneda): nucleo CSPX.UK, VUSA.UK, SPXS.UK, P500.DE; oro EGLN.UK, SGLD.UK, GBSE.IT, GLDM; renta fija CBU0.UK, AGGU.UK, DTLA.UK. Compras fuera de las reglas solo desde un **bolsillo libre** de 3 % del patrimonio (con stop definido antes y 24 horas de espera); sobre eso es **desvio** | |
 | Factor IA | tope de **30 %** que **solo bloquea compras** en el factor (sin escalones de fecha) | |
 | Regimen | SPY bajo su SMA200: las compras siguen permitidas pero con **la mitad del riesgo** (el backtest de cartera no mostro que bloquear ayude); el aporte va a caja | |
 | Seleccion | F-Score de Piotroski >= 7, margen operativo > 0, FCF > 0, momentum 12-1 en el tercio superior, sobre SMA200 | |
@@ -50,14 +50,15 @@ sigue vigente. No hay horizonte ni fecha de liquidacion: no hay prisa por vender
 La diversificacion se hace con los aportes (R12), **no vendiendo posiciones en mal momento**. La alarma de -20 % pide
 un veredicto de tesis escrito en 5 sesiones; solo sale si la tesis falla (F-Score < 5, FCF negativo 2 trimestres, guia
 rebajada o evento material). No propongas
-ventas por tope de tema o de factor, ni por "ya subio mucho", ATR, FX, insiders o precio bajo una media.
+ventas por tope de tema o de factor (salvo los recortes oportunistas y la escalera de R4b, siempre como sugerencia), ni por "ya subio mucho", ATR, FX, insiders o precio bajo una media.
 
 ## 3. COMO LEER EL STATS
 Lee el archivo completo antes de analizar. Usa estas secciones:
 - **Panel v11**: por posicion, peso, retorno vs entrada, ancla, stop duro, quien gana (inicial, previo,
   trailing), distancia al stop, riesgo, peso maximo al abrir, alarma y estado (`OK`, `SOBRE_PESO`,
-  `SOBRE_RIESGO`, `STOP_DURO_TOCADO`, `ALARMA_REEVALUAR`, `PROMEDIO_A_LA_BAJA`). Debajo: riesgo abierto,
-  posiciones, caja, factor IA, bloqueos de compra, splits y re-entradas en espera.
+  `SOBRE_RIESGO`, `STOP_DURO_TOCADO`, `ALARMA_REEVALUAR`, `PROMEDIO_A_LA_BAJA`). Debajo: riesgo abierto (solo informa),
+  posiciones, caja, factor IA, **perdida en estres**, **asignacion** (nucleo, satelite, defensivo, caja), **convergencia** hacia
+  la estructura con el aporte mensual, regimen, bloqueos de compra, splits y re-entradas en espera.
 - **Earnings, analistas y deterioro de tesis (V1)**: FCF, margen operativo (base trimestral), ingresos,
   `Ultimo reporte` y `Documento` (enlace al comunicado/10-Q). Un `-` en Documento significa que no hubo un
   documento ligado a la fecha de resultados: **no lo reemplaces por otro**.
@@ -111,8 +112,9 @@ Investiga **todas** las posiciones (al menos 1 consulta de noticias y su proximo
    trailing, dilo. Luego, por ticker,
    **Argumento** (tesis, cifras, mejor argumento contrario) y **Catalizadores** (proximos eventos con fecha).
 4. **Conclusion y proximos pasos:** conclusion en 2-3 lineas; ordenes por regla (R10: vender todas las acciones;
-   recortes oportunistas de R4b como sugerencia), perdida en estres, factor IA, bloqueos de compra, destino del
-   aporte (R12) y pasos numerados con fecha; decisiones que necesito de ti y que no pudiste verificar.
+   recortes oportunistas y escalera de ordenes limite de R4b como sugerencia), perdida en estres, asignacion y convergencia,
+   factor IA, bloqueos de compra, destino del aporte (R12), **desvios** (compras con bloqueos activos que superen el bolsillo
+   libre) y pasos numerados con fecha; decisiones que necesito de ti y que no pudiste verificar.
 5. **Anexo:** Panel v11 resumido (solo estados distintos de `OK`) y alertas (alarma -20 %, earnings <= 15 sesiones,
    R9, R11, splits, datos sospechosos).
 6. Cierra: *no es asesoria financiera personalizada*.
