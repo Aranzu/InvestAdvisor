@@ -32,6 +32,9 @@ opportunistic_trim_monthly_pct: 2
 # Escalera opcional de ordenes limite de venta que cubre un rebote violento sin esperar el cierre: el exceso de peso sobre el maximo
 # se reparte en tramos iguales a estos % sobre el precio de hoy. Vende solo el exceso, nunca la posicion entera (sin take profit).
 trim_limit_steps_pct: [8, 15, 25]
+# Posiciones que quieres reducir aunque no excedan el peso maximo (decision tuya, JUICIO): % de la posicion que vende la escalera, en
+# tramos iguales. Todas son del factor IA (47,8 % contra un tope de 30 %). Ajusta los porcentajes o quita un ticker para cancelarlo.
+reduce_positions_pct: {SNDK: 33, MU: 33, ASML: 33, AMAT: 33}
 # R6: caja objetivo, blanda (solo informa).
 cash_target_pct: 10
 # R8: modo defensivo por caida del patrimonio ajustada por aportes.

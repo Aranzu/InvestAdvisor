@@ -609,3 +609,16 @@ def test_escalera_de_ordenes_limite_cubre_solo_el_exceso() -> None:
     assert sum(leg["fraction"] for leg in ladder) < 0.5
     flat = _run(shipped, [_pos("BBB", 100.0, 100.0, weight=5.0)])
     assert flat["positions"][0]["trim_ladder"] == []
+
+
+def test_reduccion_elegida_por_el_usuario_usa_la_escalera_sin_exceso_de_peso() -> None:
+    shipped = load_v11()
+    assert shipped is not None
+    cfg = shipped.model_copy(update={"reduce_positions_pct": {"AAA": 33.0}})
+    out = _run(cfg, [_pos("AAA", 100.0, 100.0, weight=5.0), _pos("BBB", 100.0, 100.0, weight=5.0)])
+    aaa, bbb = out["positions"]
+    assert aaa["trim_reason"] == "reduccion elegida" and v11.STATUS_OVERWEIGHT not in aaa["flags"]
+    assert sum(leg["fraction"] for leg in aaa["trim_ladder"]) == pytest.approx(0.33)
+    assert [round(leg["price"], 2) for leg in aaa["trim_ladder"]] == [108.0, 115.0, 125.0]
+    assert aaa["trim_after_pct"] == pytest.approx(5.0 * 0.67)
+    assert bbb["trim_ladder"] == [] and bbb["trim_reason"] is None  # sin reduccion elegida ni sobrepeso

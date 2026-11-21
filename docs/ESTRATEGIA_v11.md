@@ -64,6 +64,8 @@ lleva la cartera a su estructura objetivo en ~16-18 meses en vez de ~3 anos (`do
 **Escalera opcional de ordenes limite (cubre un rebote violento):** para cada posicion sobre su peso maximo el review propone repartir el
 **exceso** (no la posicion) en tres ordenes limite a +8 %, +15 % y +25 % sobre el precio de hoy (`trim_limit_steps_pct`). Vende solo
 lo que excede el peso de recorte, nunca la posicion entera (la estrategia sigue sin take profit), y se recalcula en cada review.
+Las posiciones que el usuario quiere reducir aunque no excedan el peso (`reduce_positions_pct`, p. ej. SNDK, MU, ASML y AMAT al 33 %, JUICIO)
+usan la misma escalera con ese porcentaje de la posicion.
 
 ## Capa 3. Salidas
 - **Stop duro:** R2; solo sube.

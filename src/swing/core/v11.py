@@ -321,7 +321,9 @@ def evaluate(
                 if item.get("price_vs_sma20_pct") is not None
                 else None,
                 "trim_to_pct": cfg.max_weight_hold_trim_pct if overweight else None,
-                "trim_ladder": _trim_ladder(price, weight, cfg) if overweight else [],
+                "trim_ladder": _trim_ladder(price, weight, cfg, ticker),
+                "trim_reason": _trim_reason(ticker, overweight, cfg),
+                "trim_after_pct": _trim_after(ticker, weight, overweight, cfg),
                 "alarm_sessions": alarm_sessions,
                 "alarm_overdue": alarm_sessions is not None and alarm_sessions > cfg.alarm_review_sessions,
                 "flags": flags,
@@ -532,14 +534,39 @@ def contribution_plan(
     return {"cash_share_pct": cash_share, "candidates": candidates, "reason": reason}
 
 
-def _trim_ladder(price: float, weight: float, cfg: V11Config) -> list[dict[str, float]]:
-    """Tramos de venta limite del exceso de peso: ``[{price, fraction, step_pct}]``; ``fraction`` es de la posicion entera."""
+def _trim_fraction(ticker: str, weight: float, overweight: bool, cfg: V11Config) -> float:
+    """Fraccion de la posicion que vende la escalera: la elegida por el usuario o, si no, el exceso de peso."""
+    chosen = cfg.reduce_positions_pct.get(ticker)
+    if chosen is not None:
+        return min(1.0, chosen / 100.0)
+    if overweight and weight > 0.0:
+        return max(0.0, (weight - cfg.max_weight_hold_trim_pct) / weight)
+    return 0.0
+
+
+def _trim_reason(ticker: str, overweight: bool, cfg: V11Config) -> str | None:
+    if ticker in cfg.reduce_positions_pct:
+        return "reduccion elegida"
+    return "sobrepeso" if overweight else None
+
+
+def _trim_after(ticker: str, weight: float, overweight: bool, cfg: V11Config) -> float | None:
+    fraction = _trim_fraction(ticker, weight, overweight, cfg)
+    return weight * (1.0 - fraction) if fraction > 0.0 else None
+
+
+def _trim_ladder(price: float, weight: float, cfg: V11Config, ticker: str) -> list[dict[str, float]]:
+    """Tramos de venta limite: ``[{price, fraction, step_pct}]``; ``fraction`` es de la posicion entera.
+
+    Cubre el exceso de peso (sobrepeso) o el % que el usuario eligio reducir (``reduce_positions_pct``); nunca mas.
+    """
     steps = cfg.trim_limit_steps_pct
-    if not steps or weight <= 0.0:
+    overweight = weight > cfg.max_weight_hold_pct
+    fraction = _trim_fraction(ticker, weight, overweight, cfg)
+    if not steps or weight <= 0.0 or fraction <= 0.0:
         return []
-    excess = max(0.0, (weight - cfg.max_weight_hold_trim_pct) / weight)
     return [
-        {"step_pct": step, "price": price * (1.0 + step / 100.0), "fraction": excess / len(steps)} for step in steps
+        {"step_pct": step, "price": price * (1.0 + step / 100.0), "fraction": fraction / len(steps)} for step in steps
     ]
 
 

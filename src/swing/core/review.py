@@ -553,7 +553,7 @@ def render_review(
             shares = f"{float(raw) * float(leg['fraction']):.2f}" if isinstance(raw, (int, float)) else "-"
             ladder_rows.append(
                 f"| {item.get('ticker')} | {number} | {shares} | {float(leg['price']):,.2f} | +{float(leg['step_pct']):g} % | "
-                f"{float(item.get('trim_to_pct') or 0.0):g} % |"
+                f"{float(item.get('trim_after_pct') or 0.0):.1f} % | {item.get('trim_reason') or '-'} |"
             )
     plan = summary.get("contribution")
     contribution = contribution_line(plan) if isinstance(plan, Mapping) else ""
@@ -571,11 +571,11 @@ def render_review(
     lines.append("")
     if ladder_rows:
         lines += [
-            "**Escalera opcional de ordenes limite de venta del exceso de peso** (cubre un rebote violento; vende solo el exceso hasta "
-            "el peso de recorte, nunca la posicion entera; recalculala en cada review y cancela las ordenes anteriores):",
+            "**Escalera opcional de ordenes limite de venta** (cubre un rebote violento; vende solo el exceso de peso o el % que elegiste "
+            "reducir, nunca la posicion entera; recalculala en cada review y cancela las ordenes anteriores):",
             "",
-            "| Posicion | Tramo | Acciones | Precio limite | Sobre hoy | Peso tras vender todo |",
-            "|---|---:|---:|---:|---:|---:|",
+            "| Posicion | Tramo | Acciones | Precio limite | Sobre hoy | Peso tras vender todo | Motivo |",
+            "|---|---:|---:|---:|---:|---:|---|",
             *ladder_rows,
             "",
         ]
