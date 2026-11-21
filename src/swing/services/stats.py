@@ -672,7 +672,7 @@ def _v11_inputs(rows: Sequence[PositionStats]) -> list[dict[str, object]]:
                 "value_clp": _as_number(row.context.get("value_clp")),
                 **{
                     key: merged.get(key)
-                    for key in ("high_20", "atr", "averaged_down", "avg_down_lot_date", "avg_down_lot_price")
+                    for key in ("high_20", "atr", "averaged_down", "avg_down_lot_date", "avg_down_lot_price", "price_vs_sma20_pct")
                 },
             }
         )

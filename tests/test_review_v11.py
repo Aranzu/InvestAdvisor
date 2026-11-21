@@ -9,9 +9,18 @@ import pytest
 
 from swing.adapters.config_loader import load_v11
 from swing.core import v11
-from swing.core.review import RULE_STOP, RULE_WEIGHT, Order, build_orders, render_review
+from swing.core.review import (
+    RULE_STOP,
+    RULE_WEIGHT,
+    Order,
+    build_orders,
+    coverage_gaps,
+    parse_notes,
+    render_review,
+)
 from swing.core.stats import PositionStats, render_stats_summary
 from tests.test_stats_core import _report
+from tests.test_v11 import LOGIC_RULES
 
 TODAY = dt.date(2026, 11, 13)
 
@@ -30,7 +39,7 @@ def _positions() -> list[dict[str, object]]:
 def _cfg() -> v11.V11Config:  # type: ignore[name-defined]
     cfg = load_v11()
     assert cfg is not None
-    return cfg
+    return cfg.model_copy(update=LOGIC_RULES)  # escenarios con stop de 3 x ATR
 
 
 def _evaluated() -> dict[str, object]:
@@ -105,15 +114,65 @@ def _report_with_v11() -> object:
 def test_el_informe_trae_las_secciones_y_las_ordenes() -> None:
     report = _report_with_v11()
     orders = build_orders(report.compliance["v11"]["positions"], report.rows)  # type: ignore[attr-defined]
-    text = render_review(report, orders, analyst_notes="**AAA:** mantener con vigilancia.")  # type: ignore[arg-type]
-    for heading in ("# Review de cartera v11", "## 1. Veredicto", "## 2. Ordenes", "## 3. Panel v11", "## 4. Alertas"):
+    text = render_review(report, orders, analyst_notes=NOTES)  # type: ignore[arg-type]
+    for heading in (
+        "# Review de cartera",
+        "## 1. Contexto de mercado",
+        "## 2. Hechos relevantes",
+        "## 3. Recomendacion por accion",
+        "## 4. Conclusion y proximos pasos",
+        "## Anexo A. Panel v11",
+        "## Anexo B. Alertas",
+    ):
         assert heading in text
-    assert "### Analisis del validador (Claude Code)" in text
-    assert "mantener con vigilancia" in text
-    assert "| AAA | VENDER 100 %" in text
+    assert text.index("## 1. Contexto") < text.index("## 3. Recomendacion") < text.index("## Anexo A")
+    assert "Fed en pausa" in text
+    assert "AAA recorta guia" in text
+    # La regla manda sobre la recomendacion del validador en la tabla.
+    assert "| AAA | **VENDER 100 %** (REGLA R10)" in text
+    assert "| CCC | MANTENER (JUICIO, conviccion 6)" in text
+    assert "### CCC - MANTENER (JUICIO, conviccion 6)" in text
+    assert "Catalizadores:** resultados en marzo" in text
+    assert "_Sin argumento ni catalizadores del validador para este ticker._" in text  # BBB
+    assert "Reducir factor via aportes" in text
     assert "REGLA: R10 stop duro tocado" in text
-    assert "Earnings en <= 5 sesiones: AAA (3)" in text
+    assert "Resultados en <= 5 sesiones" in text
+    assert "## Anexo. Otra cosa" in text
     assert "sin validar" in text
+
+
+NOTES = """_Datos analizados al 2026-11-13._
+
+## Contexto de mercado
+Fed en pausa.
+
+## Hechos relevantes
+- AAA recorta guia.
+
+## Por accion
+### AAA - VENDER
+**Recomendacion:** VENDER (REGLA R10)
+### CCC
+**Recomendacion:** MANTENER (JUICIO, conviccion 6)
+**Argumento:** tesis intacta.
+**Catalizadores:** resultados en marzo.
+
+## Conclusion y proximos pasos
+1. Reducir factor via aportes.
+
+## Otra cosa
+texto suelto
+"""
+
+
+def test_parse_notes_reparte_secciones_y_tickers() -> None:
+    notes = parse_notes(NOTES, ["AAA", "BBB", "CCC"])
+    assert notes.preamble.startswith("_Datos analizados")
+    assert notes.sections["market"] == "Fed en pausa."
+    assert set(notes.tickers) == {"AAA", "CCC"}
+    assert notes.recommendation("CCC") == "MANTENER (JUICIO, conviccion 6)"
+    assert notes.recommendation("BBB") is None
+    assert notes.extra == [("Otra cosa", "texto suelto")]
 
 
 def test_sin_analisis_el_informe_pide_el_proceso_completo() -> None:
@@ -139,3 +198,42 @@ def test_el_resumen_del_stats_incluye_el_panel_v11() -> None:
 def test_order_describe_su_fraccion() -> None:
     order = Order("X", 0.28, 3.0, 10.0, 8.0, RULE_WEIGHT, "detalle")
     assert order.action == "RECORTAR 28 %"
+
+
+def test_cobertura_detecta_tickers_y_fuentes_faltantes() -> None:
+    gaps = coverage_gaps(parse_notes(NOTES, ["AAA", "BBB", "CCC"]), ["AAA", "BBB", "CCC"])
+    assert "BBB: sin bloque de analisis" in gaps
+    assert any(g.startswith("CCC: falta") and "fuente PRIMARIA" in g for g in gaps)
+    full = NOTES.replace("**Argumento:** tesis intacta.", "**Argumento:** tesis intacta (8-K, PRIMARIA).")
+    full += "\n### BBB\n**Recomendacion:** MANTENER\n**Argumento:** 10-Q PRIMARIA.\n**Catalizadores:** marzo.\n"
+    full = full.replace(
+        "**Recomendacion:** VENDER (REGLA R10)",
+        "**Recomendacion:** VENDER (REGLA R10)\n**Argumento:** 8-K PRIMARIA.\n**Catalizadores:** ninguno.",
+    )
+    assert coverage_gaps(parse_notes(full, ["AAA", "BBB", "CCC"]), ["AAA", "BBB", "CCC"]) == []
+
+
+def test_el_informe_marca_la_cobertura_incompleta() -> None:
+    report = _report_with_v11()
+    text = render_review(report, [], analyst_notes=NOTES)  # type: ignore[arg-type]
+    assert "Cobertura incompleta del validador" in text
+    assert "BBB: sin bloque de analisis" in text
+
+
+def test_purchase_deviations_flags_blocked_purchases() -> None:
+    from swing.core.review import purchase_deviations
+
+    purchases = [
+        ("ANT", dt.date(2026, 11, 19), 3_000_000.0),
+        ("ANT", dt.date(2026, 11, 19), 3_500_000.0),
+        ("OLD", dt.date(2026, 11, 10), 1_000_000.0),
+    ]
+    blocked = purchase_deviations(purchases, since=dt.date(2026, 11, 16), blocks=["SPY bajo su SMA200"])
+    assert len(blocked) == 1
+    assert "ANT" in blocked[0] and "6,500,000" in blocked[0] and "DESVIO" in blocked[0]
+    free = purchase_deviations(purchases, since=dt.date(2026, 11, 16), blocks=[])
+    assert "DESVIO" not in free[0] and "R9" not in free[0]
+    again = purchase_deviations(
+        [*purchases, ("ANT", dt.date(2026, 11, 20), 1.0)], since=dt.date(2026, 11, 16), blocks=[]
+    )
+    assert "R9" in again[1]

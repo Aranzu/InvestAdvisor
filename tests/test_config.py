@@ -211,10 +211,10 @@ def test_strategy_de_entrega_carga() -> None:
 def test_v11_de_entrega_carga_y_manda_las_reglas() -> None:
     cfg = load_v11(CONFIG_DIR / "v11.yaml")
     assert cfg is not None
-    assert cfg.risk_per_position_pct == pytest.approx(2.0)
+    assert cfg.risk_per_position_pct == pytest.approx(1.0)
     assert cfg.hard_stop_max_pct == pytest.approx(30.0)
-    assert cfg.max_positions == 15
-    assert [step.max_pct for step in cfg.factor_schedule] == [49, 44, 40]
+    assert cfg.max_positions == 12
+    assert [step.max_pct for step in cfg.factor_schedule] == [30]
 
 
 def test_factors_de_entrega_cargan() -> None:

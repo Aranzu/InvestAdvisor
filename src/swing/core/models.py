@@ -140,7 +140,7 @@ class V11Config(StrictModel):
     risk_per_position_pct: float = Field(gt=0.0, le=100.0)
     hard_stop_max_pct: float = Field(gt=0.0, le=100.0)
     hard_stop_atr_mult: float = Field(gt=0.0, le=20.0)
-    max_open_risk_pct: float = Field(gt=0.0, le=100.0)
+    max_open_risk_pct: float | None = Field(gt=0.0, le=100.0)  # None = solo informa (v12: manda el estres)
     max_positions: int = Field(ge=1, le=500)
     max_theme_pct: float = Field(gt=0.0, le=100.0)
     max_weight_hold_pct: float = Field(gt=0.0, le=100.0)
@@ -149,11 +149,37 @@ class V11Config(StrictModel):
     defensive_drawdown_pct: float = Field(gt=0.0, le=100.0)
     alarm_loss_pct: float = Field(gt=0.0, le=100.0)
     alarm_review_sessions: int = Field(ge=1, le=60)
-    breakeven_r: float = Field(gt=0.0, le=100.0)
+    breakeven_r: float | None = Field(default=None, gt=0.0, le=100.0)
     trailing_atr_mult: float = Field(default=3.0, gt=0.0, le=20.0)
     trailing_start_r: float = Field(default=1.5, gt=0.0, le=100.0)
+    lock_start_r: float | None = Field(default=None, gt=0.0, le=100.0)
+    lock_fraction: float = Field(default=0.5, ge=0.0, le=1.0)
+    chandelier_high: Literal["high_20", "since_anchor"] = "high_20"
     reentry_cooldown_sessions: int = Field(default=10, ge=0, le=250)
     correlation_sessions: int = Field(default=60, ge=5, le=500)
+    max_factor_risk_pct: float | None = Field(default=6.0, gt=0.0, le=100.0)  # None = solo informa
+    # Peso maximo al abrir (``None`` = ``max_weight_hold_pct``) y orden o sugerencia de recorte por sobrepeso.
+    max_weight_open_pct: float | None = Field(default=None, gt=0.0, le=100.0)
+    overweight_orders: bool = True
+    # Presupuesto de perdida en estres: peso del factor x golpe + resto x golpe (``None`` = apagado).
+    max_stress_loss_pct: float | None = Field(default=None, gt=0.0, le=100.0)
+    stress_factor_shock_pct: float = Field(default=45.0, gt=0.0, le=100.0)
+    stress_other_shock_pct: float = Field(default=30.0, gt=0.0, le=100.0)
+    # Bloques fuera del satelite: ETF amplio (nucleo), oro y renta fija (defensivo). Tickers como salen del export de XTB.
+    # No llevan stop, alarma ni peso maximo; cuentan en el estres y en la asignacion objetivo.
+    core_tickers: list[str] = Field(default_factory=list)
+    gold_tickers: list[str] = Field(default_factory=list)
+    bond_tickers: list[str] = Field(default_factory=list)
+    stress_core_shock_pct: float = Field(default=35.0, ge=0.0, le=100.0)
+    stress_gold_shock_pct: float = Field(default=20.0, ge=0.0, le=100.0)
+    stress_bond_shock_pct: float = Field(default=3.0, ge=0.0, le=100.0)
+    core_target_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+    defensive_target_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+    # SPY bajo su SMA200: ``block`` frena toda compra; ``scale`` permite comprar con el riesgo escalado.
+    regime_mode: Literal["block", "scale"] = "block"
+    regime_entry_scale: float = Field(default=0.5, gt=0.0, le=1.0)
+    contribution_cash_share_pct: float = Field(default=50.0, ge=0.0, le=100.0)
+    contribution_max_candidates: int = Field(default=3, ge=1, le=20)
     factor_name: str = "ia_ampliada"
     factor_schedule: list[V11FactorStep]
 

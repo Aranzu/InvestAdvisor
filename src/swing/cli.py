@@ -53,12 +53,13 @@ from swing.core.models import StrategyConfig, ThemesConfig, WatchlistConfig
 from swing.core.reasons import Reason
 from swing.core.report import PositionReport
 from swing.core.report import group_open as _group_open
-from swing.core.review import Order, build_orders, render_review
+from swing.core.review import Order, build_orders, coverage_gaps, parse_notes, purchase_deviations, render_review
 from swing.core.screen_report import ScreenReport, render_screen_report
 from swing.core.stats import StatsReport, render_stats_summary
 from swing.core.stats import render_stats as _render_stats
 from swing.core.v11 import reentry_blocked as v11_reentry_blocked
 from swing.core.v11 import should_persist as v11_should_persist
+from swing.services import exit_backtest
 from swing.services.journal import load_journal, save_journal
 from swing.services.market_data import collect_series as _collect_series
 from swing.services.market_data import last_closed_session as _last_closed_session
@@ -283,7 +284,10 @@ def stats(
         typer.secho(f"FALLA  {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
 
-    today = dt.date.today()
+    # Misma fecha que ``review``: la ultima sesion con vela cerrada (cierre + margen). Con la fecha del
+    # reloj, un ``stats`` corrido antes del margen anunciaba un cierre que ``review`` todavia no usa, y el
+    # analisis del validador fechado con ese dia quedaba fuera del informe.
+    today = _last_closed_session(SessionCalendar.us(), strategy.data.min_minutes_after_close)
     stats_report, path, json_path = _collect_and_save_stats(
         model,
         report_path,
@@ -510,7 +514,26 @@ def review(
     orders = build_orders([r for r in rows if isinstance(r, dict)], stats_report.rows) if isinstance(rows, list) else []
     journal_lines = _update_journal(config_dir, stats_report, orders, today, persist=not offline)
     notes = _analyst_notes(analisis or _ledger_path("analisis_cierre.md"), today)
-    informe = render_review(stats_report, orders, analyst_notes=notes, stop_kind=stop_tipo, journal_lines=journal_lines)
+    v11_cfg = load_v11(config_dir / "v11.yaml")
+    v11_start = v11_cfg.start_date if v11_cfg is not None else dt.date.min
+    purchases = [(lot.ticker, lot.open_date, lot.value_clp - lot.profit_clp) for lot in model.lots]
+    purchases += [(row.ticker, row.open_date, row.purchase_value_clp) for row in model.closed]
+    summary_v11 = v11.get("summary") if isinstance(v11, dict) else None
+    blocks_now = [str(x) for x in (summary_v11 or {}).get("buy_blocks") or []] if isinstance(summary_v11, dict) else []
+    deviations = purchase_deviations(purchases, since=v11_start, blocks=blocks_now)
+    informe = render_review(
+        stats_report,
+        orders,
+        analyst_notes=notes,
+        stop_kind=stop_tipo,
+        journal_lines=journal_lines,
+        deviation_lines=deviations,
+    )
+    held = [row.ticker for row in stats_report.rows]
+    parsed = parse_notes(notes, held) if notes else None
+    if parsed is not None and (parsed.sections or parsed.tickers):
+        for gap in coverage_gaps(parsed, held):
+            typer.secho(f"  cobertura: {gap}", fg=typer.colors.YELLOW)
 
     target = out if out is not None else _review_path(report_path, dt.datetime.now())
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -527,6 +550,75 @@ def review(
         typer.echo(f"  diario: {line}")
     if orders:
         raise typer.Exit(code=2)
+
+
+@app.command("backtest-exits")
+def backtest_exits(
+    config_dir: Annotated[
+        Path,
+        typer.Option("--config-dir", help="Directorio con strategy, v11 y watchlist."),
+    ] = DEFAULT_CONFIG_DIR,
+    cache_dir: Annotated[
+        Path | None,
+        typer.Option("--cache-dir", help="Donde viven las velas cacheadas. Por defecto cache/bars."),
+    ] = None,
+    horizons: Annotated[
+        str,
+        typer.Option("--horizons", help="Horizontes en ruedas, separados por coma (126 = ~6 meses)."),
+    ] = "126",
+    step: Annotated[int, typer.Option("--step", min=5, help="Una entrada por ticker cada N ruedas.")] = 21,
+    trend_filter: Annotated[
+        bool,
+        typer.Option("--trend-filter/--no-trend-filter", help="Entrar solo con el cierre sobre su SMA200."),
+    ] = True,
+    grid: Annotated[
+        bool, typer.Option("--grid", help="Agrega la tabla de sensibilidad break-even x porcentaje.")
+    ] = False,
+    workers: Annotated[int, typer.Option("--workers", min=1, max=32, help="Procesos en paralelo.")] = 8,
+    out: Annotated[
+        Path | None, typer.Option("--out", help="Archivo de salida (por defecto output/backtest_salidas_*.md).")
+    ] = None,
+) -> None:
+    """Backtest de las reglas de salida (stop, break-even, asegurar ganancia, Chandelier) sobre la cache de velas.
+
+    Herramienta de validacion de la estrategia, no parte del flujo de ``review``. Offline: usa solo ``cache/bars``.
+    """
+    v11 = load_v11(config_dir / "v11.yaml")
+    if v11 is None:
+        typer.secho("FALLA  no hay config/v11.yaml", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1)
+    try:
+        _, watchlist, _ = _load_config(config_dir)
+        horizon_list = tuple(int(part) for part in horizons.split(",") if part.strip())
+    except (ConfigError, ValueError) as exc:
+        typer.secho(f"FALLA  {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+    root = cache_dir if cache_dir is not None else Path(__file__).resolve().parents[2] / "cache" / "bars"
+    held: list[str] = []
+    ledger_file = _ledger_path("v11_ledger.json")
+    if ledger_file.is_file():
+        import json
+
+        raw = json.loads(ledger_file.read_text(encoding="utf-8"))
+        held = list(raw.get("positions", raw)) if isinstance(raw, dict) else []
+    universe = exit_backtest.default_universe(watchlist.universe, held)
+    typer.echo(
+        f"backtest de salidas: {len(universe)} tickers, horizontes {horizon_list}, una entrada cada {step} ruedas"
+    )
+    report = exit_backtest.run_report(
+        cache_dir=root,
+        tickers=universe,
+        base=v11,
+        horizons=horizon_list,
+        step=step,
+        trend_filter=trend_filter,
+        workers=workers,
+        grid=grid,
+    )
+    target = out if out is not None else _output_dir() / f"backtest_salidas_{dt.datetime.now():%Y%m%d-%H%M%S}.md"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(report, encoding="utf-8")
+    typer.echo(f"Informe escrito en {target}")
 
 
 @app.command("screen")

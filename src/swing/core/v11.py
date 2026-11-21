@@ -4,16 +4,17 @@ Funcion pura: recibe las filas del panel de cumplimiento ya armadas (en su forma
 diccionario, la misma que va al JSON del ``stats``) y el estado previo, y devuelve el
 panel v11 y el estado nuevo. No toca disco ni red.
 
-Alcance de esta fase: stop duro, break-even, pesos, riesgo, alarma de -20 %, numero de
-posiciones, caja y tope escalonado del factor IA. **Pendientes** (necesitan datos que el
-panel no trae): F-Score, ranking de momentum, trailing Chandelier, regla de promediar a
-la baja (R9) y re-entrada (R11).
+Alcance: stop duro, break-even, trailing Chandelier, pesos, riesgo (por posicion, total y
+del factor IA), alarma de -20 %, promedio a la baja (R9), re-entrada (R11), numero de
+posiciones, caja, tope escalonado del factor IA y destino del aporte (R12). La seleccion
+(F-Score, momentum) vive en ``screen``.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from swing.core.calendar import SessionCalendar
@@ -56,6 +57,7 @@ def _num(value: object) -> float | None:
 #: Razones de split habituales; el inverso (split inverso) tambien se reconoce.
 STANDARD_SPLITS = (2, 3, 4, 5, 6, 8, 10, 15, 20, 25, 30, 40, 50)
 _SPLIT_TOLERANCE = 0.15
+_SPLIT_PRICE_BAND = 0.4  # el precio puede moverse hasta 40 % ademas del split (un compra/venta no es un split)
 _VALUE_CONTINUITY = (0.7, 1.4)
 
 
@@ -80,10 +82,13 @@ def detect_split(
     if not low <= value / last_value <= high:
         return None
     ratio = last_price / price
+    # El precio mezcla el split con el movimiento del dia (un split 8:1 con -16 % ese dia da 9,5).
+    # El cociente de acciones (precio previo / precio x valor / valor previo) aisla el split.
+    shares_ratio = ratio * value / last_value
     for n in STANDARD_SPLITS:
-        if abs(ratio / n - 1.0) <= _SPLIT_TOLERANCE:
+        if abs(shares_ratio / n - 1.0) <= _SPLIT_TOLERANCE and abs(ratio / n - 1.0) <= _SPLIT_PRICE_BAND:
             return float(n)
-        if abs(ratio * n - 1.0) <= _SPLIT_TOLERANCE:
+        if abs(shares_ratio * n - 1.0) <= _SPLIT_TOLERANCE and abs(ratio * n - 1.0) <= _SPLIT_PRICE_BAND:
             return 1.0 / n
     return None
 
@@ -95,6 +100,75 @@ def _split_label(factor: float) -> str:
 def should_persist(today: dt.date, cfg: V11Config) -> bool:
     """El ledger solo se escribe desde ``start_date``: antes, el panel es una vista previa."""
     return today >= cfg.start_date
+
+
+@dataclass(frozen=True, slots=True)
+class StopResult:
+    """Stop vigente de una posicion, con su origen y los umbrales de la escalera de proteccion."""
+
+    stop: float
+    source: str
+    trailing: float | None
+    base: float
+    break_even_from: float | None
+    lock_from: float | None
+    trailing_from: float
+
+
+#: Ventana del Chandelier (ruedas) y de la regla ``chandelier_high = since_anchor``.
+CHANDELIER_WINDOW = 20
+
+
+def protective_stop(
+    cfg: V11Config,
+    *,
+    price: float,
+    anchor_price: float,
+    entry: float | None,
+    r_unit: float,
+    stop_pct: float,
+    prior_stop: float,
+    peak: float,
+    high_20: float | None,
+    atr_abs: float | None,
+    sessions_held: int | None = None,
+) -> StopResult:
+    """Stop de hoy: el mayor entre el inicial (R2), el previo y, si estan activos, el break-even, la ganancia asegurada y el Chandelier.
+
+    Funcion pura, compartida por ``evaluate`` (review) y por el backtest de salidas, para que lo que se mide
+    sea exactamente lo que se ejecuta. La proteccion se mide desde la **entrada real** (sin entrada, desde el
+    ancla) y en multiplos de ``r_unit``; una posicion en perdida no activa nada. ``peak`` es el maximo desde el
+    ancla y solo sube, asi que la regla no vende por lo ocurrido antes de la primera sesion v11.
+    """
+    initial = anchor_price * (1.0 - stop_pct / 100.0)
+    levels: list[tuple[float, str]] = [(initial, "inicial")]
+    if prior_stop > 0.0:
+        levels.append((prior_stop, "previo"))
+    base = entry if entry is not None and entry > 0 else anchor_price
+    break_even_from = base + cfg.breakeven_r * r_unit if cfg.breakeven_r is not None else None
+    lock_from = base + cfg.lock_start_r * r_unit if cfg.lock_start_r is not None else None
+    trailing_from = base + cfg.trailing_start_r * r_unit
+    # Break-even y asegurar ganancia son opcionales (``null`` en v11.yaml los apaga): el backtest de salidas
+    # mostro que cuestan ~2 puntos de retorno por operacion frente a dar holgura (stop y Chandelier mas anchos).
+    if break_even_from is not None and peak >= break_even_from:
+        levels.append((base, "break-even"))
+    # Escalera de ganancia: desde +lock_start_r el stop asegura una fraccion de la ganancia maxima (peak).
+    if lock_from is not None and peak >= lock_from and cfg.lock_fraction > 0.0:
+        levels.append((base + cfg.lock_fraction * (peak - base), "asegura-ganancia"))
+    # Trailing Chandelier (R3): maximo reciente - N x ATR14, solo desde +trailing_start_r sobre la base.
+    # ``since_anchor``: mientras la posicion tenga menos de 20 ruedas desde el ancla, el maximo son los cierres
+    # desde el ancla (las 20 ruedas incluirian dias anteriores a la posicion o a la primera sesion v11).
+    high = high_20
+    if cfg.chandelier_high == "since_anchor" and sessions_held is not None and sessions_held < CHANDELIER_WINDOW:
+        high = peak
+    trailing: float | None = None
+    if high is not None and atr_abs is not None and atr_abs > 0.0 and peak >= trailing_from:
+        level = high - cfg.trailing_atr_mult * atr_abs
+        if level < price:  # un nivel sobre el precio no es colocable
+            trailing = level
+            levels.append((level, "trailing"))
+    stop, source = max(levels, key=lambda pair: pair[0])
+    return StopResult(stop, source, trailing, base, break_even_from, lock_from, trailing_from)
 
 
 def evaluate(
@@ -116,12 +190,18 @@ def evaluate(
     """
     bootstrap = not ledger
     calendar = SessionCalendar.us()
+    regime_off = spy_vs_sma200_pct is not None and spy_vs_sma200_pct < 0
+    entry_scale = cfg.regime_entry_scale if regime_off and cfg.regime_mode == "scale" else 1.0
     new_ledger: dict[str, dict[str, Any]] = {}
     rows: list[dict[str, Any]] = []
     splits: list[str] = []
 
+    core_set, gold_set, bond_set = set(cfg.core_tickers), set(cfg.gold_tickers), set(cfg.bond_tickers)
+    outside = core_set | gold_set | bond_set
     for item in positions:
         ticker = str(item.get("ticker") or "")
+        if ticker in outside:
+            continue  # nucleo y defensivo: sin stop, alarma ni peso maximo (se cuentan abajo)
         price = _num(item.get("price"))
         entry = _num(item.get("entry"))
         atr_pct = _num(item.get("atr_pct"))
@@ -161,33 +241,29 @@ def evaluate(
             peak = max(anchor_price, price)
             alarm_date = None
 
-        initial = anchor_price * (1.0 - stop_pct / 100.0)
-        levels: list[tuple[float, str]] = [(initial, "inicial")]
-        if prior_stop > 0.0:
-            levels.append((prior_stop, "previo"))
-        break_even = anchor_price + cfg.breakeven_r * r_unit
-        if peak >= break_even:
-            levels.append((anchor_price, "break-even"))
-        # Trailing Chandelier (R3): maximo de 20 ruedas - N x ATR14, solo desde +trailing_start_r.
-        high_20 = _num(item.get("high_20"))
-        atr_abs = _num(item.get("atr"))
-        trailing: float | None = None
-        if (
-            high_20 is not None
-            and atr_abs is not None
-            and atr_abs > 0.0
-            and peak >= anchor_price + cfg.trailing_start_r * r_unit
-        ):
-            level = high_20 - cfg.trailing_atr_mult * atr_abs
-            if level < price:  # un nivel sobre el precio no es colocable
-                trailing = level
-                levels.append((level, "trailing"))
-        stop, stop_source = max(levels, key=lambda pair: pair[0])
+        sessions_held = calendar.sessions_between(dt.date.fromisoformat(anchor_date), today)
+        result = protective_stop(
+            cfg,
+            price=price,
+            anchor_price=anchor_price,
+            entry=entry,
+            r_unit=r_unit,
+            stop_pct=stop_pct,
+            prior_stop=prior_stop,
+            peak=peak,
+            high_20=_num(item.get("high_20")),
+            atr_abs=_num(item.get("atr")),
+            sessions_held=sessions_held,
+        )
+        stop, stop_source, trailing = result.stop, result.source, result.trailing
+        base, break_even_from = result.base, result.break_even_from
+        lock_from, trailing_from = result.lock_from, result.trailing_from
 
         dist_pct = (price - stop) / price * 100.0
         risk_pct = weight * max(0.0, dist_pct) / 100.0
         ret_entry = (price / entry - 1.0) * 100.0 if entry is not None and entry > 0 else None
-        max_open_weight = min(cfg.risk_per_position_pct / stop_pct * 100.0, cfg.max_weight_hold_pct)
+        open_cap = cfg.max_weight_open_pct if cfg.max_weight_open_pct is not None else cfg.max_weight_hold_pct
+        max_open_weight = min(cfg.risk_per_position_pct * entry_scale / stop_pct * 100.0, open_cap)
 
         alarm = ret_entry is not None and ret_entry <= -cfg.alarm_loss_pct + 1e-9
         if alarm and not alarm_date:
@@ -225,6 +301,12 @@ def evaluate(
                 "anchor": anchor_kind,
                 "anchor_price": anchor_price,
                 "stop_pct": stop_pct,
+                "r_unit": r_unit,
+                # Niveles de proteccion (la estrategia no tiene take profit fijo): desde aqui el stop sube.
+                "trailing_from": trailing_from,
+                "breakeven_from": break_even_from,
+                "lock_from": lock_from,
+                "protect_base": base,
                 "hard_stop": stop,
                 "stop_source": stop_source,
                 "trailing_stop": trailing,
@@ -232,6 +314,10 @@ def evaluate(
                 "stop_dist_pct": dist_pct,
                 "risk_pct": risk_pct,
                 "max_open_weight_pct": max_open_weight,
+                "trim_mode": "order" if cfg.overweight_orders else "suggest",
+                "above_sma20": (_num(item.get("price_vs_sma20_pct")) or 0.0) > 0.0
+                if item.get("price_vs_sma20_pct") is not None
+                else None,
                 "trim_to_pct": cfg.max_weight_hold_trim_pct if overweight else None,
                 "alarm_sessions": alarm_sessions,
                 "alarm_overdue": alarm_sessions is not None and alarm_sessions > cfg.alarm_review_sessions,
@@ -253,7 +339,7 @@ def evaluate(
 
     # R11: una posicion que estaba en el ledger y ya no esta se cerro; si su ultimo cierre estaba en o
     # bajo el stop duro, salio por stop y espera ``reentry_cooldown_sessions`` antes de volver.
-    now_held = {str(item.get("ticker") or "") for item in positions}
+    now_held = {str(item.get("ticker") or "") for item in positions if str(item.get("ticker") or "") not in outside}
     new_closed: dict[str, dict[str, Any]] = {k: dict(v) for k, v in (closed or {}).items() if k not in now_held}
     for ticker, prior_entry in ledger.items():
         if ticker in now_held:
@@ -266,22 +352,67 @@ def evaluate(
 
     factor_set = set(factor_tickers)
     factor_pct = sum(r["weight_equity_pct"] for r in rows if r["ticker"] in factor_set)
+    factor_risk = sum(r["risk_pct"] for r in rows if r["ticker"] in factor_set)
     cap = factor_cap(today, cfg)
     open_risk = sum(r["risk_pct"] for r in rows)
     count = len(rows)
     defensive = drawdown_pct is not None and abs(drawdown_pct) >= cfg.defensive_drawdown_pct
 
+    other_pct = sum(r["weight_equity_pct"] for r in rows if r["ticker"] not in factor_set)
+
+    def _bucket(names: set[str]) -> float:
+        return sum((_num(item.get("weight_equity_pct")) or 0.0) for item in positions if str(item.get("ticker")) in names)
+
+    core_pct, gold_pct, bond_pct = _bucket(core_set), _bucket(gold_set), _bucket(bond_set)
+    stress_loss = (
+        factor_pct * cfg.stress_factor_shock_pct
+        + other_pct * cfg.stress_other_shock_pct
+        + core_pct * cfg.stress_core_shock_pct
+        + gold_pct * cfg.stress_gold_shock_pct
+        + bond_pct * cfg.stress_bond_shock_pct
+    ) / 100.0
+    allocation = {
+        "core_pct": core_pct,
+        "satellite_pct": factor_pct + other_pct,
+        "defensive_pct": gold_pct + bond_pct,
+        "cash_pct": cash_pct,
+        "core_target_pct": cfg.core_target_pct,
+        "defensive_target_pct": cfg.defensive_target_pct,
+    }
+
     blocks: list[str] = []
+    # Bloqueos generales: frenan toda compra, tambien sumar a posiciones abiertas.
+    general: list[str] = []
+    if cfg.max_open_risk_pct is not None and open_risk > cfg.max_open_risk_pct:
+        general.append(f"riesgo abierto {open_risk:.1f}% > {cfg.max_open_risk_pct:g}%")
+    if cfg.max_stress_loss_pct is not None and stress_loss > cfg.max_stress_loss_pct:
+        general.append(f"perdida en estres {stress_loss:.1f}% > {cfg.max_stress_loss_pct:g}%")
+    if defensive:
+        general.append("modo defensivo por caida del patrimonio")
+    regime_note = f"SPY bajo su SMA200 ({spy_vs_sma200_pct:+.1f} %)" if regime_off and spy_vs_sma200_pct is not None else ""
+    if regime_note and cfg.regime_mode == "block":
+        general.append(regime_note)
     if count > cfg.max_positions:
         blocks.append(f"posiciones {count} > {cfg.max_positions}")
     if factor_pct > cap:
         blocks.append(f"factor {cfg.factor_name} {factor_pct:.1f}% > {cap:g}% (solo compras en el factor)")
-    if open_risk > cfg.max_open_risk_pct:
-        blocks.append(f"riesgo abierto {open_risk:.1f}% > {cfg.max_open_risk_pct:g}%")
-    if defensive:
-        blocks.append("modo defensivo por caida del patrimonio")
-    if spy_vs_sma200_pct is not None and spy_vs_sma200_pct < 0:
-        blocks.append(f"SPY bajo su SMA200 ({spy_vs_sma200_pct:+.1f} %)")
+    if cfg.max_factor_risk_pct is not None and factor_risk > cfg.max_factor_risk_pct:
+        blocks.append(
+            f"riesgo del factor {cfg.factor_name} {factor_risk:.1f}% > {cfg.max_factor_risk_pct:g}% "
+            "(solo compras en el factor)"
+        )
+    blocks += general
+    # El aporte mensual tambien va a caja con el regimen en contra, aunque no bloquee compras (modo ``scale``).
+    contribution_blocks = list(general) + ([regime_note] if regime_note and cfg.regime_mode == "scale" else [])
+    contribution = contribution_plan(
+        rows,
+        cfg=cfg,
+        factor_tickers=factor_set,
+        cash_pct=cash_pct,
+        general_blocks=contribution_blocks,
+        positions=count,
+        allocation=allocation,
+    )
 
     summary = {
         "positions": count,
@@ -293,6 +424,15 @@ def evaluate(
         "factor_name": cfg.factor_name,
         "factor_pct": factor_pct,
         "factor_cap_pct": cap,
+        "factor_risk_pct": factor_risk,
+        "max_factor_risk_pct": cfg.max_factor_risk_pct,
+        "stress_loss_pct": stress_loss,
+        "allocation": allocation,
+        "max_stress_loss_pct": cfg.max_stress_loss_pct,
+        "regime_off": regime_off,
+        "regime_mode": cfg.regime_mode,
+        "entry_risk_scale": entry_scale,
+        "contribution": contribution,
         "drawdown_pct": drawdown_pct,
         "defensive": defensive,
         "spy_vs_sma200_pct": spy_vs_sma200_pct,
@@ -308,6 +448,94 @@ def evaluate(
         "pending": [],
     }
     return {"positions": rows, "summary": summary, "ledger": new_ledger, "closed": new_closed}
+
+
+def contribution_plan(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    cfg: V11Config,
+    factor_tickers: Collection[str],
+    cash_pct: float | None,
+    general_blocks: Sequence[str],
+    positions: int,
+    allocation: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """R12: a donde va el aporte mensual. Diversifica con dinero nuevo, sin vender nada.
+
+    - Con un bloqueo general de compras, el aporte entero queda en caja: la caja sube y, como los pesos
+      se miden sobre el patrimonio, el riesgo abierto baja sin cerrar posiciones.
+    - Si no, ``contribution_cash_share_pct`` va a caja mientras este bajo su objetivo, y el resto a las
+      posiciones **fuera del factor** en estado ``OK`` con cupo (peso bajo su maximo al abrir), las de
+      mas cupo primero. Sin candidatas: a caja, o a una compra nueva fuera del factor via ``screen`` si
+      hay cupo de posiciones.
+    """
+    below_target = cash_pct is not None and cash_pct < cfg.cash_target_pct
+    # Nucleo y defensivo (si hay objetivos): reciben el aporte aunque el satelite este bloqueado, porque bajan el estres.
+    buckets = _bucket_gaps(allocation)
+    if buckets:
+        cash_share = cfg.contribution_cash_share_pct if below_target else 0.0
+        reason = "nucleo y defensivo bajo su objetivo (el satelite no recibe aportes)"
+        if general_blocks:
+            reason = "satelite bloqueado (" + "; ".join(general_blocks) + "); " + reason
+        return {"cash_share_pct": cash_share, "candidates": [], "buckets": buckets, "reason": reason}
+    if general_blocks:
+        return {
+            "cash_share_pct": 100.0,
+            "candidates": [],
+            "reason": "compras bloqueadas (" + "; ".join(general_blocks) + "): todo el aporte a caja",
+        }
+    cash_share = cfg.contribution_cash_share_pct if below_target else 0.0
+    factor_set = set(factor_tickers)
+    eligible = [
+        row
+        for row in rows
+        if row["ticker"] not in factor_set
+        and row["status"] == STATUS_OK
+        and row["weight_equity_pct"] < row["max_open_weight_pct"]
+    ]
+    eligible.sort(key=lambda row: row["max_open_weight_pct"] - row["weight_equity_pct"], reverse=True)
+    candidates = [
+        {"ticker": row["ticker"], "room_pct": row["max_open_weight_pct"] - row["weight_equity_pct"]}
+        for row in eligible[: cfg.contribution_max_candidates]
+    ]
+    if candidates:
+        reason = "posiciones fuera del factor con cupo"
+    elif positions < cfg.max_positions:
+        reason = "sin posiciones fuera del factor con cupo: compra nueva fuera del factor via screen, o caja"
+    else:
+        cash_share = 100.0
+        reason = "sin posiciones fuera del factor con cupo ni cupo de posiciones: a caja"
+    if below_target and cash_share < 100.0:
+        reason += f"; {cash_share:g} % a caja hasta el objetivo de {cfg.cash_target_pct:g} %"
+    return {"cash_share_pct": cash_share, "candidates": candidates, "reason": reason}
+
+
+def _bucket_gaps(allocation: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    """Bloques bajo su objetivo, el defensivo primero (es el que mas baja el estres)."""
+    if not allocation:
+        return []
+    out: list[dict[str, Any]] = []
+    for name, current_key, target_key in (
+        ("defensivo", "defensive_pct", "defensive_target_pct"),
+        ("nucleo", "core_pct", "core_target_pct"),
+    ):
+        target, current = _num(allocation.get(target_key)), _num(allocation.get(current_key)) or 0.0
+        if target is not None and current < target:
+            out.append({"bucket": name, "gap_pct": target - current})
+    return out
+
+
+def contribution_line(plan: Mapping[str, Any]) -> str:
+    """Una linea legible del destino del aporte (R12)."""
+    if not plan:
+        return ""
+    names = ", ".join(
+        f"{c.get('ticker')} (cupo {float(c.get('room_pct') or 0.0):.1f} pp)" for c in plan.get("candidates") or []
+    )
+    share = float(plan.get("cash_share_pct") or 0.0)
+    buckets = ", ".join(f"{b.get('bucket')} (faltan {float(b.get('gap_pct') or 0.0):.1f} pp)" for b in plan.get("buckets") or [])
+    head = f"{share:g} % a caja" + (f"; resto a {buckets}" if buckets else f"; resto a {names}" if names else "")
+    return f"Destino del aporte (R12): {head}. Motivo: {plan.get('reason')}."
 
 
 def reentry_blocked(closed: Mapping[str, Mapping[str, Any]], today: dt.date, cfg: V11Config) -> dict[str, int]:

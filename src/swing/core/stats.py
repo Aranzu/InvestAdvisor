@@ -851,7 +851,10 @@ def v11_panel_lines(v11: Mapping[str, object]) -> list[str]:
     for item in rows:
         sessions = item.get("alarm_sessions")
         alarm = "-" if sessions is None else f"{sessions}" + (" (vencida)" if item.get("alarm_overdue") else "")
-        anchor = "entrada" if item.get("anchor") == "entry" else "hoy (transicion)"
+        if item.get("anchor") == "entry":
+            anchor = "entrada"
+        else:
+            anchor = "transicion"
         lines.append(
             f"| {item.get('ticker')} | {_format('pct', item.get('weight_equity_pct'))} | "
             f"{_format('pct_signed', item.get('ret_entry_pct'))} | {anchor} | "
@@ -873,10 +876,40 @@ def v11_panel_lines(v11: Mapping[str, object]) -> list[str]:
         f"Factor {name}: {_format('pct', summary.get('factor_pct'))} "
         f"(tope vigente {_format('pct', summary.get('factor_cap_pct'))})."
     )
+    if summary.get("factor_risk_pct") is not None:
+        lines.append(
+            f"- Riesgo agregado del factor {name}: {_format('pct', summary.get('factor_risk_pct'))} "
+            f"(tope {_format('pct', summary.get('max_factor_risk_pct'))}; se mueven juntas)."
+        )
+    if summary.get("stress_loss_pct") is not None:
+        lines.append(
+            f"- Perdida en estres (golpes por bloque: ver config/v11.yaml): "
+            f"{_format('pct', summary.get('stress_loss_pct'))} del patrimonio "
+            f"(tope {_format('pct', summary.get('max_stress_loss_pct'))})."
+        )
+    alloc = _mapping(summary.get("allocation"))
+    if alloc and (alloc.get("core_target_pct") is not None or alloc.get("defensive_target_pct") is not None):
+        lines.append(
+            f"- Asignacion: nucleo {_format('pct', alloc.get('core_pct'))} (objetivo {_format('pct', alloc.get('core_target_pct'))}), "
+            f"satelite {_format('pct', alloc.get('satellite_pct'))}, defensivo {_format('pct', alloc.get('defensive_pct'))} "
+            f"(objetivo {_format('pct', alloc.get('defensive_target_pct'))}), caja {_format('pct', alloc.get('cash_pct'))}."
+        )
+    if summary.get("regime_off") and summary.get("regime_mode") == "scale":
+        _raw_scale = summary.get("entry_risk_scale")
+        _scale = float(_raw_scale) if isinstance(_raw_scale, (int, float)) else 1.0
+        lines.append(
+            f"- Regimen en contra (SPY bajo su SMA200): las compras nuevas entran con "
+            f"{_format('pct', 100.0 * _scale)} del riesgo normal."
+        )
+    from swing.core.v11 import contribution_line  # import local: v11 no depende de stats
+
+    contribution = contribution_line(_mapping(summary.get("contribution")))
+    if contribution:
+        lines.append(f"- {contribution}")
     for label, key in (
         ("Stop duro tocado (vender 100 % la sesion siguiente)", "stop_touched"),
         ("Alarma desde la entrada (re-evaluar tesis)", "alarms"),
-        ("Sobre peso maximo (recortar)", "overweight"),
+        ("Sobre peso maximo (recorte)", "overweight"),
         ("Sobre riesgo por posicion", "overrisk"),
     ):
         names = [str(x) for x in _list(summary.get(key))]
@@ -1610,7 +1643,14 @@ def render_stats_summary(report: StatsReport) -> str:
     for row in report.rows:
         fields = row.fields
         url = fields.get("last_report_url")
-        document = f"[abrir]({url})" if isinstance(url, str) and url else "- (sin 8-K/10-Q ligado a la fecha)"
+        # Sin documento ligado: enlace a la lista de filings de EDGAR (acepta el ticker como CIK) para que
+        # el validador lo busque ahi en vez de usar uno equivocado o quedarse sin fuente primaria.
+        edgar = f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={row.ticker}&owner=include&count=40"
+        document = (
+            f"[abrir]({url})"
+            if isinstance(url, str) and url
+            else f"- (sin 8-K/10-Q ligado a la fecha; [buscar en EDGAR]({edgar}))"
+        )
         lines.append(
             f"| {row.ticker} | {fields.get('last_report_type') or '-'} | "
             f"{fields.get('last_report_date') or '-'} | {document} |"

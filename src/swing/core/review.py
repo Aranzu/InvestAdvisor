@@ -1,25 +1,36 @@
-"""Informe de ``review`` de la estrategia v11: ordenes por regla, panel y alertas.
+"""Informe de ``review`` de la estrategia v11.
 
-Todo sale del ``StatsReport`` (panel v11 incluido): no hay otra fuente de reglas. Las unicas ordenes que
-genera el motor son las de la capa rigida de v11:
+Estructura (conclusion y contexto primero):
+
+1. Contexto de mercado (cifras del motor + lectura del validador).
+2. Hechos relevantes de las posiciones (validador: noticias y documentos primarios).
+3. Recomendacion por accion: accion, SL (stop duro), TP (niveles de proteccion), argumento y catalizadores.
+4. Conclusion y proximos pasos (validador + ordenes por regla, bloqueos y destino del aporte).
+5. Anexo: panel v11, alertas y diario.
+
+Las unicas ordenes que genera el motor son las de la capa rigida de v11:
 
 - **R10** stop duro tocado (cierre bajo el stop): vender 100 % la sesion siguiente.
 - **R4b** peso sobre el maximo de mantencion: recortar hasta el peso de recorte.
 
-Todo lo demas (alarma de -20 %, riesgo, factor IA, promedio a la baja, re-entrada) es aviso o bloqueo de
-compras. El analisis de Claude Code (validador final) se incluye tal cual en el veredicto.
+El texto (contexto, hechos, argumento, catalizadores, conclusion) lo escribe Claude Code en
+``state/analisis_cierre.md`` con secciones ``##`` conocidas y un ``### TICKER`` por accion; el motor lo
+reparte en el informe (``parse_notes``). La estrategia **no tiene take profit fijo**: el "TP" son los niveles
+desde los que el stop empieza a subir (trailing Chandelier desde +1R sobre la entrada; break-even y asegurar ganancia, si estan activos, tambien).
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import re
+import unicodedata
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from swing.core.calendar import SessionCalendar
 from swing.core.stats import PositionStats, StatsReport, v11_panel_lines
-from swing.core.v11 import STATUS_OVERWEIGHT, STATUS_STOP
+from swing.core.v11 import STATUS_ALARM, STATUS_OK, STATUS_OVERWEIGHT, STATUS_STOP, contribution_line
 
 RULE_STOP = "R10 stop duro tocado"
 RULE_WEIGHT = "R4b peso sobre el maximo"
@@ -68,7 +79,12 @@ def build_orders(
                 if price and stop
                 else "cierre bajo el stop duro"
             )
-        elif STATUS_OVERWEIGHT in flags and weight > 0.0 and item.get("trim_to_pct"):
+        elif (
+            STATUS_OVERWEIGHT in flags
+            and weight > 0.0
+            and item.get("trim_to_pct")
+            and item.get("trim_mode", "order") == "order"
+        ):
             target = float(item["trim_to_pct"])
             pct, rule = max(0.0, (weight - target) / weight), RULE_WEIGHT
             detail = f"pesa {weight:.2f} % sobre el maximo; baja a {target:.0f} %"
@@ -89,21 +105,247 @@ def build_orders(
     return orders
 
 
+# --------------------------------------------------------------------------- analisis del validador
+
+#: Secciones ``##`` reconocidas del analisis (clave normalizada -> destino en el informe).
+_SECTION_KEYS: tuple[tuple[str, str], ...] = (
+    ("contexto", "market"),
+    ("mercado", "market"),
+    ("hechos", "news"),
+    ("noticias", "news"),
+    ("por accion", "tickers"),
+    ("posiciones", "tickers"),
+    ("conclusion", "conclusion"),
+    ("proximos pasos", "conclusion"),
+    ("no verifi", "unverified"),
+)
+_RECO = re.compile(r"\*{0,2}recomendacion:?\*{0,2}:?\s*(.+)", re.IGNORECASE)
+
+
+def _norm(text: str) -> str:
+    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    return plain.strip().lower()
+
+
+@dataclass(slots=True)
+class Notes:
+    """Analisis del validador repartido por seccion."""
+
+    preamble: str = ""
+    sections: dict[str, str] = field(default_factory=dict)
+    tickers: dict[str, str] = field(default_factory=dict)
+    extra: list[tuple[str, str]] = field(default_factory=list)
+
+    def recommendation(self, ticker: str) -> str | None:
+        """Primera linea ``Recomendacion: ...`` del bloque del ticker."""
+        for line in self.tickers.get(ticker, "").splitlines():
+            match = _RECO.match(_norm(line).lstrip("-* "))
+            if match:
+                raw = line.split(":", 1)[1] if ":" in line else line
+                return raw.strip(" *").strip() or None
+        return None
+
+
+def parse_notes(text: str, tickers: Sequence[str] = ()) -> Notes:
+    """Reparte el analisis: ``## Seccion`` conocida -> ``sections``; ``### TICKER`` -> ``tickers``.
+
+    Un ``### X`` cuenta como ticker si ``X`` (primera palabra) esta en ``tickers`` o, sin lista, si es un
+    simbolo en mayusculas. Las secciones desconocidas quedan en ``extra`` (van al anexo). Un ``#`` de
+    primer nivel se ignora.
+    """
+    known = set(tickers)
+    pre: list[str] = []
+    sections: dict[str, list[str]] = {}
+    by_ticker: dict[str, list[str]] = {}
+    extra: list[tuple[str, list[str]]] = []
+    current = pre
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("### "):
+            word = re.split(r"[\s\-:(]", stripped[4:].strip(), maxsplit=1)[0].strip("*")
+            if (word in known) if known else bool(re.fullmatch(r"[A-Z][A-Z0-9.]{0,9}", word)):
+                current = by_ticker.setdefault(word, [])
+                continue
+        elif stripped.startswith("## "):
+            title = stripped[3:].strip()
+            key = next((dest for prefix, dest in _SECTION_KEYS if _norm(title).startswith(prefix)), None)
+            if key is None:
+                current = []
+                extra.append((title, current))
+            elif key == "tickers":
+                current = []  # el encabezado de la seccion; los ### TICKER traen el contenido
+            else:
+                current = sections.setdefault(key, [])
+            continue
+        elif stripped.startswith("# "):
+            continue
+        current.append(line)
+
+    def _join(chunk: list[str]) -> str:
+        return "\n".join(chunk).strip()
+
+    return Notes(
+        preamble=_join(pre),
+        sections={k: _join(v) for k, v in sections.items() if _join(v)},
+        tickers={k: _join(v) for k, v in by_ticker.items()},
+        extra=[(t, _join(b)) for t, b in extra if _join(b)],
+    )
+
+
+#: Secciones que el analisis debe traer para que el informe quede completo.
+REQUIRED_SECTIONS: tuple[tuple[str, str], ...] = (
+    ("market", "Contexto de mercado"),
+    ("news", "Hechos relevantes"),
+    ("conclusion", "Conclusion y proximos pasos"),
+)
+
+
+def coverage_gaps(notes: Notes, held: Sequence[str]) -> list[str]:
+    """Lo que le falta al analisis del validador para cubrir la cartera completa.
+
+    Cada posicion debe tener su ``### TICKER`` con ``Recomendacion``, ``Argumento``, ``Catalizadores`` y al
+    menos una cifra etiquetada ``PRIMARIA`` (documento primario abierto). Vacio = cobertura completa.
+    """
+    gaps = [f"falta la seccion '{title}'" for key, title in REQUIRED_SECTIONS if key not in notes.sections]
+    for ticker in held:
+        block = notes.tickers.get(ticker)
+        if not block:
+            gaps.append(f"{ticker}: sin bloque de analisis")
+            continue
+        plain = _norm(block)
+        missing = [
+            label
+            for label, needle in (
+                ("recomendacion", "recomendacion"),
+                ("argumento", "argumento"),
+                ("catalizadores", "catalizador"),
+                ("fuente PRIMARIA", "primari"),  # "PRIMARIA" o "documento primario"
+            )
+            if needle not in plain
+        ]
+        if missing:
+            gaps.append(f"{ticker}: falta {', '.join(missing)}")
+    return gaps
+
+
+# --------------------------------------------------------------------------- formato
+
+
 def _pct(value: object, digits: int = 2) -> str:
     return f"{value:.{digits}f} %" if isinstance(value, (int, float)) and not isinstance(value, bool) else "-"
 
 
-def _sessions_lists(stats_rows: Sequence[PositionStats]) -> dict[int, list[str]]:
-    """Earnings por ventana (<= 5, 10 y 15 sesiones)."""
-    out: dict[int, list[str]] = {5: [], 10: [], 15: []}
-    for row in stats_rows:
-        sessions = row.context.get("earnings_sessions")
-        if not isinstance(sessions, (int, float)):
-            continue
-        for window in out:
-            if sessions <= window:
-                out[window].append(f"{row.ticker} ({sessions:.0f})")
-    return out
+def _signed(value: object, digits: int = 1) -> str:
+    return f"{value:+.{digits}f} %" if isinstance(value, (int, float)) and not isinstance(value, bool) else "-"
+
+
+def _num(value: object) -> str:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return "-"
+    return f"{value:,.2f}" if abs(value) >= 1 else f"{value:.4f}"
+
+
+def _market_lines(report: StatsReport) -> list[str]:
+    """Tabla de benchmarks y regimen (cifras del motor)."""
+    lines: list[str] = []
+    regime = report.regime
+    if regime is not None:
+        parts = [f"regimen de estres **{regime.level}**"]
+        if regime.spy_vs_sma200_pct is not None:
+            side = "sobre" if regime.spy_vs_sma200_pct >= 0 else "BAJO"
+            parts.append(f"SPY {side} su SMA200 ({regime.spy_vs_sma200_pct:+.1f} %)")
+        if regime.vix is not None:
+            parts.append(f"VIX {regime.vix:.1f}")
+        if regime.usdclp is not None:
+            parts.append(f"USD/CLP {regime.usdclp:,.2f}")
+        lines += [f"- {'; '.join(parts)}."]
+        if regime.signals:
+            lines.append(f"- Senales de estres: {', '.join(regime.signals)}.")
+        if regime.suspicious:
+            lines.append(f"- Excluidos por dato sospechoso: {', '.join(regime.suspicious)}.")
+    instruments = [m for m in report.market if m.price is not None]
+    if instruments:
+        lines += ["", "| Indicador | Nivel | 1 mes | vs SMA200 |", "|---|---:|---:|---:|"]
+        lines += [
+            f"| {m.label} | {_num(m.price)} | {_signed(m.chg_1m_pct)} | {_signed(m.vs_sma200_pct)} |"
+            for m in instruments
+        ]
+    return lines
+
+
+def _action(row: Mapping[str, Any], order: Order | None, notes: Notes) -> str:
+    if order is not None:
+        return f"**{order.action}** (REGLA {order.rule.split()[0]})"
+    validator = notes.recommendation(str(row.get("ticker")))
+    if validator:
+        return validator
+    return "MANTENER (sin regla que obligue a vender)"
+
+
+def _tp(row: Mapping[str, Any]) -> str:
+    """Columna TP: cuanta ganancia asegura el SL hoy, o desde que precio empieza a subir."""
+    base = row.get("protect_base")
+    stop = row.get("hard_stop")
+    if isinstance(base, (int, float)) and isinstance(stop, (int, float)) and base > 0 and stop >= base:
+        locked = (stop / base - 1.0) * 100.0
+        return f"protegida: el SL asegura {locked:+.1f} % sobre tu entrada; sube si el precio sigue subiendo"
+    parts = []
+    if isinstance(row.get("breakeven_from"), (int, float)):
+        parts.append(f"desde {_num(row.get('breakeven_from'))} el SL sube a tu entrada")
+    if isinstance(row.get("lock_from"), (int, float)):
+        parts.append(f"desde {_num(row.get('lock_from'))} asegura parte de la ganancia")
+    parts.append(f"desde {_num(row.get('trailing_from'))} el Chandelier empieza a subir el SL")
+    return "; ".join(parts)
+
+
+def _engine_facts(row: Mapping[str, Any], earnings: str) -> str:
+    flags = [str(flag) for flag in row.get("flags") or []]
+    status = ", ".join(flags) if flags else STATUS_OK
+    alarm = ""
+    if row.get("alarm_sessions") is not None:
+        alarm = f"; alarma -20 % hace {row.get('alarm_sessions')} ses." + (
+            " (VENCIDA: falta veredicto)" if row.get("alarm_overdue") else ""
+        )
+    avg = f"; promedio a la baja {row.get('avg_down_lot')}" if row.get("avg_down_lot") else ""
+    return (
+        f"_Motor: estado {status}; peso {_pct(row.get('weight_equity_pct'))}, vs entrada "
+        f"{_signed(row.get('ret_entry_pct'))}; SL {_num(row.get('hard_stop'))} ({row.get('stop_source')}, "
+        f"a {_signed(row.get('stop_dist_pct'))}); riesgo {_pct(row.get('risk_pct'))}; resultados {earnings}"
+        f"{alarm}{avg}._"
+    )
+
+
+def purchase_deviations(
+    purchases: Sequence[tuple[str, dt.date, float]],
+    *,
+    since: dt.date,
+    blocks: Sequence[str],
+) -> list[str]:
+    """Compras desde ``since`` (inicio de v11) que la estrategia no habria permitido o que hay que justificar.
+
+    ``purchases`` = (ticker, fecha de apertura, valor de compra en CLP) de lotes abiertos y cerrados, tambien
+    los abiertos y cerrados el mismo dia. Cada compra se compara con los bloqueos vigentes: es una verificacion
+    contra el estado actual, no una reconstruccion historica; el usuario confirma si el bloqueo ya regia ese dia.
+    """
+    grouped: dict[tuple[str, dt.date], float] = {}
+    for ticker, opened, value in purchases:
+        if opened >= since:
+            grouped[(ticker, opened)] = grouped.get((ticker, opened), 0.0) + value
+    lines: list[str] = []
+    for (ticker, opened), value in sorted(grouped.items(), key=lambda item: (item[0][1], item[0][0])):
+        earlier = any(t == ticker and o < opened for t, o, _ in purchases)
+        suffix = " (promedio de una posicion que ya tenias: R9)" if earlier else ""
+        if blocks:
+            lines.append(
+                f"{ticker}: compra del {opened.isoformat()} por {value:,.0f} CLP{suffix}. DESVIO probable: hoy las compras "
+                f"estan bloqueadas ({'; '.join(blocks)}). Una compra fuera de las reglas se registra como desvio."
+            )
+        else:
+            lines.append(
+                f"{ticker}: compra del {opened.isoformat()} por {value:,.0f} CLP{suffix}. Sin bloqueos hoy: "
+                f"confirma que viene de `screen` y que respeta R1 (2 % de riesgo) y los topes."
+            )
+    return lines
 
 
 def render_review(
@@ -113,8 +355,9 @@ def render_review(
     analyst_notes: str = "",
     stop_kind: str = "",
     journal_lines: Sequence[str] = (),
+    deviation_lines: Sequence[str] = (),
 ) -> str:
-    """Markdown del review v11 (conclusion primero)."""
+    """Markdown del review v11 (contexto, recomendacion por accion, conclusion; anexo al final)."""
     data = report.compliance
     raw_v11 = data.get("v11") if isinstance(data, Mapping) else None
     v11: Mapping[str, Any] = raw_v11 if isinstance(raw_v11, Mapping) else {}
@@ -123,53 +366,89 @@ def render_review(
     v11_rows = [row for row in (v11.get("positions") or []) if isinstance(row, Mapping)]
     today = report.today
     session = SessionCalendar.us().next_session(today if isinstance(today, dt.date) else dt.date.today())
+    held = [str(row.get("ticker")) for row in v11_rows]
+    notes = parse_notes(analyst_notes, held) if analyst_notes else Notes()
+    by_order = {order.ticker: order for order in orders}
+    context = {row.ticker: row.context for row in report.rows}
+    missing = "_Sin analisis del validador: pide `review` a Claude Code para noticias, argumentos y catalizadores._"
 
     lines = [
-        f"# Review de cartera v11 - cuenta {report.account}",
+        f"# Review de cartera - cuenta {report.account}",
         "",
-        f"Datos al {today} - FX {report.fx:.2f} - equity {report.equity_clp:,.0f} CLP - caja "
-        f"{_pct(summary.get('cash_pct'), 1)} (objetivo blando {_pct(summary.get('cash_target_pct'), 0)})",
-        "",
-        f"## 1. Veredicto: que hacer el proximo lunes ({session.isoformat()})",
+        f"Datos al {today} - proxima sesion {session.isoformat()} - FX {report.fx or 0:.2f} - "
+        f"patrimonio {report.equity_clp:,.0f} CLP - caja {_pct(summary.get('cash_pct'), 1)}",
         "",
     ]
-    if analyst_notes:
-        lines += ["### Analisis del validador (Claude Code)", "", analyst_notes.strip(), ""]
-    else:
+    if notes.preamble:
+        lines += [notes.preamble, ""]
+    if analyst_notes and (notes.sections or notes.tickers):
+        gaps = coverage_gaps(notes, held)
+        if gaps:
+            lines += [f"> **Cobertura incompleta del validador:** {'; '.join(gaps)}.", ""]
+        else:
+            lines += ["_Cobertura del validador: completa (todas las posiciones con fuente primaria)._", ""]
+    elif not analyst_notes:
         lines += [
             "Sin analisis del validador en esta corrida; solo reglas del motor. Para el proceso completo "
             "(documentos primarios, noticias y analisis) pide `review` a Claude Code.",
             "",
         ]
 
-    total_value = sum(order.value_clp or 0.0 for order in orders)
-    equity = report.equity_clp or 0.0
-    held = [str(row.get("ticker")) for row in v11_rows]
-    sold = {order.ticker for order in orders}
-    lines.append(
-        f"- **Riesgo abierto / posiciones:** {_pct(summary.get('open_risk_pct'))} "
-        f"(tope {_pct(summary.get('max_open_risk_pct'), 0)}) / {summary.get('positions')} "
-        f"(maximo {summary.get('max_positions')})."
-    )
-    lines.append(
-        f"- **Factor {summary.get('factor_name') or 'IA'}:** {_pct(summary.get('factor_pct'))} "
-        f"(tope vigente {_pct(summary.get('factor_cap_pct'), 0)})."
-    )
-    blocks = [str(x) for x in summary.get("buy_blocks") or []]
-    lines.append(f"- **Compras nuevas:** {'bloqueadas: ' + '; '.join(blocks) if blocks else 'sin bloqueos'}.")
-    if orders:
-        share = total_value / equity * 100.0 if equity else 0.0
-        lines.append(f"- **Ordenes por regla:** {len(orders)} ({total_value:,.0f} CLP = {share:.2f} % del patrimonio).")
-    else:
-        lines.append("- **Ordenes por regla:** ninguna.")
-    keep = [ticker for ticker in held if ticker not in sold]
-    lines.append(f"- **Mantener:** {', '.join(keep) if keep else '-'}.")
+    # 1. Contexto de mercado
+    lines += ["## 1. Contexto de mercado", ""]
+    lines += [notes.sections["market"], ""] if "market" in notes.sections else [missing, ""]
+    lines += _market_lines(report)
     lines.append("")
 
-    lines += [f"## 2. Ordenes de la proxima sesion ({session.isoformat()})", ""]
+    # 2. Hechos relevantes
+    lines += ["## 2. Hechos relevantes de tus posiciones", ""]
+    lines += [notes.sections.get("news") or missing, ""]
+
+    # 3. Recomendacion por accion
+    lines += [
+        "## 3. Recomendacion por accion",
+        "",
+        "SL = stop duro vigente (solo sube; cierre bajo el SL => vender 100 % la sesion siguiente, R10). "
+        "La estrategia **no tiene take profit fijo**: la columna TP indica desde que precio el SL empieza a "
+        "subir (Chandelier de 5 x ATR desde +1R sobre tu entrada); las ganadoras salen cuando el stop las toca.",
+        "",
+        "| Ticker | Accion | Precio | SL | Dist. SL | TP (proteccion) | Peso | vs entrada | Resultados |",
+        "|---|---|---:|---:|---:|---|---:|---:|---|",
+    ]
+    for row in v11_rows:
+        ticker = str(row.get("ticker"))
+        earnings = str(context.get(ticker, {}).get("earnings") or "sin dato")
+        lines.append(
+            f"| {ticker} | {_action(row, by_order.get(ticker), notes)} | {_num(row.get('price'))} | "
+            f"{_num(row.get('hard_stop'))} | {_signed(row.get('stop_dist_pct'))} | {_tp(row)} | "
+            f"{_pct(row.get('weight_equity_pct'))} | {_signed(row.get('ret_entry_pct'))} | {earnings} |"
+        )
+    lines.append("")
+    for row in v11_rows:
+        ticker = str(row.get("ticker"))
+        order = by_order.get(ticker)
+        head = order.action if order else (notes.recommendation(ticker) or "MANTENER")
+        earnings = str(context.get(ticker, {}).get("earnings") or "sin dato")
+        lines += [f"### {ticker} - {head}", ""]
+        if order:
+            lines += [f"- **REGLA {order.rule}:** {order.detail}. Reduce riesgo; no predice el precio.", ""]
+        body = notes.tickers.get(ticker)
+        lines += [body, ""] if body else ["_Sin argumento ni catalizadores del validador para este ticker._", ""]
+        lines += [_engine_facts(row, earnings), ""]
+
+    # 4. Conclusion y proximos pasos
+    lines += ["## 4. Conclusion y proximos pasos", ""]
+    if "conclusion" in notes.sections:
+        lines += [notes.sections["conclusion"], ""]
+    lines += [f"**Por regla (motor), sesion {session.isoformat()}:**", ""]
     if orders:
+        total_value = sum(order.value_clp or 0.0 for order in orders)
+        equity = report.equity_clp or 0.0
+        share = total_value / equity * 100.0 if equity else 0.0
         lines += [
-            "| Activo | Accion | Acciones | Tipo | Stop duro | Regla | Detalle |",
+            f"Ordenes por regla: {len(orders)} ({total_value:,.0f} CLP = {share:.2f} % del patrimonio).",
+            "",
+            "| Activo | Accion | Acciones | Tipo | SL | Regla | Detalle |",
             "|---|---|---:|---|---:|---|---|",
         ]
         for order in orders:
@@ -179,34 +458,128 @@ def render_review(
                 f"| {order.ticker} | {order.action} | {shares} | mercado | {stop} | "
                 f"REGLA: {order.rule} | {order.detail} |"
             )
-        lines += [
-            "",
-            "Las acciones son fraccionarias (XTB). Una venta por regla reduce riesgo; no predice el precio.",
-        ]
+        lines += ["", "Las acciones son fraccionarias (XTB). Una venta por regla reduce riesgo; no predice el precio."]
     else:
         lines.append("Sin ordenes por regla.")
     lines.append("")
+    steps = [
+        f"Riesgo abierto {_pct(summary.get('open_risk_pct'))} (tope {_pct(summary.get('max_open_risk_pct'), 0)}); "
+        f"posiciones {summary.get('positions')} (maximo {summary.get('max_positions')}); factor "
+        f"{summary.get('factor_name') or 'IA'} {_pct(summary.get('factor_pct'))} (tope "
+        f"{_pct(summary.get('factor_cap_pct'), 0)}), riesgo agregado {_pct(summary.get('factor_risk_pct'))} "
+        f"(tope {_pct(summary.get('max_factor_risk_pct'), 0)}).",
+    ]
+    if summary.get("stress_loss_pct") is not None:
+        steps.append(
+            f"Perdida en estres {_pct(summary.get('stress_loss_pct'))} del patrimonio "
+            f"(tope {_pct(summary.get('max_stress_loss_pct'), 0)}); golpes por bloque en config/v11.yaml."
+        )
+    alloc = summary.get("allocation")
+    if isinstance(alloc, Mapping) and (alloc.get("core_target_pct") is not None or alloc.get("defensive_target_pct") is not None):
+        steps.append(
+            f"Asignacion: nucleo {_pct(alloc.get('core_pct'))} (objetivo {_pct(alloc.get('core_target_pct'), 0)}), "
+            f"satelite {_pct(alloc.get('satellite_pct'))}, defensivo {_pct(alloc.get('defensive_pct'))} "
+            f"(objetivo {_pct(alloc.get('defensive_target_pct'), 0)}), caja {_pct(alloc.get('cash_pct'))}."
+        )
+    blocks = [str(x) for x in summary.get("buy_blocks") or []]
+    steps.append(f"Compras: {'bloqueadas: ' + '; '.join(blocks) if blocks else 'sin bloqueos'}.")
+    if summary.get("regime_off") and summary.get("regime_mode") == "scale":
+        scale = float(summary.get("entry_risk_scale") or 1.0)
+        steps.append(
+            f"Regimen en contra (SPY bajo su SMA200): una compra nueva entra con {scale * 100:.0f} % del riesgo normal."
+        )
+    volumes = {row.ticker: row.context.get("volume") for row in report.rows}
+    for item in v11_rows:
+        if STATUS_OVERWEIGHT not in (item.get("flags") or []) or item.get("trim_mode", "order") == "order":
+            continue
+        weight, target = float(item.get("weight_equity_pct") or 0.0), float(item.get("trim_to_pct") or 0.0)
+        third = max(0.0, (weight - target) / weight / 3.0) if weight > 0.0 else 0.0
+        raw = volumes.get(str(item.get("ticker")))
+        shares = f" (~{float(raw) * third:.2f} acciones)" if isinstance(raw, (int, float)) else ""
+        above = item.get("above_sma20")
+        state = "hoy cierra sobre su SMA20: es buen momento" if above else "espera un cierre sobre su SMA20"
+        steps.append(
+            f"Recorte oportunista (sin plazo) de {item.get('ticker')}: pesa {weight:.2f} % sobre el maximo; "
+            f"vender un tercio del exceso{shares}, como mucho una vez por semana; {state}."
+        )
+    plan = summary.get("contribution")
+    contribution = contribution_line(plan) if isinstance(plan, Mapping) else ""
+    if contribution:
+        steps.append(contribution)
+    soon = [f"{row.ticker} ({row.context.get('earnings')})" for row in report.rows if _within(row, 5)]
+    if soon:
+        steps.append(f"Resultados en <= 5 sesiones (no sumar antes del reporte): {', '.join(soon)}.")
+    alarms = [str(row.get("ticker")) for row in v11_rows if STATUS_ALARM in (row.get("flags") or [])]
+    if alarms:
+        steps.append(f"Veredicto de tesis escrito para la alarma de -20 %: {', '.join(alarms)}.")
+    if summary.get("splits"):
+        steps.append(f"Split detectado: {', '.join(summary['splits'])}; revisa cantidades y precio de entrada.")
+    lines += [f"- {step}" for step in steps]
+    lines.append("")
+    if deviation_lines:
+        lines += ["**Desvios de la estrategia (compras desde el inicio de v11):**", ""]
+        lines += [f"- {entry}" for entry in deviation_lines]
+        lines.append("")
+    if "unverified" in notes.sections:
+        lines += ["**No verificado:**", "", notes.sections["unverified"], ""]
 
-    lines += ["## 3. Panel v11", ""]
-    lines += v11_panel_lines(v11)
+    # 5. Anexo
+    lines += ["---", "", "## Anexo A. Panel v11", ""]
+    lines += [line for line in v11_panel_lines(v11) if not line.startswith("## Panel v11")]
+    lines += ["## Anexo B. Alertas", ""]
+    alerts = _alerts(report, summary, v11_rows)
+    lines += [f"- {alert}" for alert in alerts] if alerts else ["Sin alertas."]
+    lines.append("")
+    if journal_lines:
+        lines += ["## Anexo C. Diario: resultado aproximado de recomendaciones previas", ""]
+        lines += [f"- {entry}" for entry in journal_lines]
+        lines.append("")
+    for title, body in notes.extra:
+        lines += [f"## Anexo. {title}", "", body, ""]
 
-    lines += ["## 4. Alertas", ""]
+    kind = "orden real en XTB" if stop_kind == "orden" else "alerta de precio (sin orden en XTB)"
+    lines += [
+        "---",
+        f"Stops: se tratan como {kind}. La estrategia v11 esta **sin validar** (sin backtest).",
+        "*No es asesoria financiera personalizada; es un informe de apoyo a tu decision.*",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _within(row: PositionStats, window: int) -> bool:
+    sessions = row.context.get("earnings_sessions")
+    return isinstance(sessions, (int, float)) and not isinstance(sessions, bool) and sessions <= window
+
+
+def _alerts(report: StatsReport, summary: Mapping[str, Any], v11_rows: Sequence[Mapping[str, Any]]) -> list[str]:
     alerts: list[str] = []
-    if summary.get("alarms"):
+    alarm_rows = [row for row in v11_rows if row.get("alarm_sessions") is not None]
+    if alarm_rows:
+        detail = ", ".join(
+            f"{row.get('ticker')} ({row.get('alarm_sessions')} ses."
+            + (", VENCIDA: falta el veredicto de tesis" if row.get("alarm_overdue") else "")
+            + ")"
+            for row in alarm_rows
+        )
+        alerts.append(
+            "Alarma de -20 % (veredicto de tesis escrito en <= 5 sesiones; no obliga a vender, "
+            f"sale solo si la tesis falla): {detail}."
+        )
+    elif summary.get("alarms"):
         alerts.append(f"Alarma de -20 % (re-evaluar la tesis en 5 sesiones): {', '.join(summary['alarms'])}.")
-    windows = _sessions_lists(report.rows)
-    for window, names in windows.items():
-        if names:
-            alerts.append(f"Earnings en <= {window} sesiones: {', '.join(names)}.")
+    earnings = [
+        f"{row.ticker} ({float(row.context['earnings_sessions']):.0f})"  # type: ignore[arg-type]
+        for row in report.rows
+        if _within(row, 15)
+    ]
+    if earnings:
+        alerts.append(f"Resultados en <= 15 sesiones (sesiones restantes): {', '.join(earnings)}.")
     for key, label in (("avg_down", "Promedio a la baja (R9)"), ("reentry_wait", "Re-entrada en espera (R11)")):
         if summary.get(key):
             alerts.append(f"{label}: {', '.join(str(x) for x in summary[key])}.")
     if summary.get("splits"):
         alerts.append(f"Split detectado: {', '.join(summary['splits'])}.")
-    regime = report.regime
-    if regime is not None and regime.spy_vs_sma200_pct is not None:
-        side = "sobre" if regime.spy_vs_sma200_pct >= 0 else "BAJO"
-        alerts.append(f"SPY {side} su SMA200 ({regime.spy_vs_sma200_pct:+.1f} %).")
     status = report.data_status if isinstance(report.data_status, Mapping) else {}
     suspicious = status.get("suspicious")
     if isinstance(suspicious, (list, tuple)) and suspicious:
@@ -219,19 +592,4 @@ def render_review(
             if isinstance(item, Mapping)
         )
         alerts.append(f"Datos incompletos: {detail}.")
-    lines += [f"- {alert}" for alert in alerts] if alerts else ["Sin alertas."]
-    lines.append("")
-
-    if journal_lines:
-        lines += ["## 5. Diario: resultado aproximado de recomendaciones previas", ""]
-        lines += [f"- {entry}" for entry in journal_lines]
-        lines.append("")
-
-    kind = "orden real en XTB" if stop_kind == "orden" else "alerta de precio (sin orden en XTB)"
-    lines += [
-        "---",
-        f"Stops: se tratan como {kind}. La estrategia v11 esta **sin validar** (sin backtest).",
-        "*No es asesoria financiera personalizada; es un informe de apoyo a tu decision.*",
-        "",
-    ]
-    return "\n".join(lines)
+    return alerts

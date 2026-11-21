@@ -8,16 +8,48 @@ import pytest
 
 from swing.adapters.config_loader import load_v11
 from swing.core import v11
-from swing.core.models import V11Config
+from swing.core.models import V11Config, V11FactorStep
 
 TODAY = dt.date(2026, 11, 16)
+
+#: Reglas de prueba para la logica del motor (stop de 3 x ATR y escalera completa). El motor soporta ambas
+#: formas; ``config/v11.yaml`` entrega hoy la regla adoptada (ver ``test_config_adoptada_*`` al final).
+LOGIC_RULES = {
+    "hard_stop_atr_mult": 3.0,
+    "trailing_atr_mult": 3.0,
+    "breakeven_r": 0.5,
+    "lock_start_r": 1.0,
+    "lock_fraction": 0.5,
+    "trailing_start_r": 1.0,
+    "chandelier_high": "high_20",
+    "max_factor_risk_pct": 6.0,  # calibrado para stops de 3 x ATR
+    # Reglas v11 originales (antes de la reforma del 2026-11-20), que los escenarios de logica asumen.
+    "risk_per_position_pct": 2.0,
+    "max_open_risk_pct": 12.0,
+    "max_positions": 15,
+    "max_weight_hold_pct": 12.0,
+    "max_weight_hold_trim_pct": 10.0,
+    "max_weight_open_pct": None,
+    "overweight_orders": True,
+    "max_stress_loss_pct": None,
+    "stress_factor_shock_pct": 45.0,
+    "stress_other_shock_pct": 30.0,
+    "core_target_pct": None,
+    "defensive_target_pct": None,
+    "regime_mode": "block",
+    "factor_schedule": [
+        V11FactorStep(since=dt.date(2026, 11, 16), max_pct=49.0),
+        V11FactorStep(since=dt.date(2027, 2, 1), max_pct=44.0),
+        V11FactorStep(since=dt.date(2027, 5, 1), max_pct=40.0),
+    ],
+}
 
 
 @pytest.fixture
 def cfg() -> V11Config:
     loaded = load_v11()
     assert loaded is not None
-    return loaded
+    return loaded.model_copy(update=LOGIC_RULES)
 
 
 def _pos(ticker: str, price: float, entry: float, atr: float = 5.0, weight: float = 5.0) -> dict[str, object]:
@@ -78,12 +110,17 @@ def test_stop_duro_tocado(cfg: V11Config) -> None:
 
 def test_el_stop_solo_sube_y_hace_break_even(cfg: V11Config) -> None:
     first = _run(cfg, [_pos("AAA", 100.0, 100.0, atr=5.0)])  # stop 85, R = 15
-    # +1,5R = 122,5 -> el stop sube a la entrada (100).
+    # +0,5R = 107,5: el stop sube a la entrada (100). A +1,67R (125) asegura la mitad de la ganancia (112,5).
+    be = _run(cfg, [_pos("AAA", 110.0, 100.0, atr=5.0)], ledger=first["ledger"])["positions"][0]
+    assert be["hard_stop"] == pytest.approx(100.0)
+    assert be["stop_source"] == "break-even"
     up = _run(cfg, [_pos("AAA", 125.0, 100.0, atr=5.0)], ledger=first["ledger"])
-    assert up["positions"][0]["hard_stop"] == pytest.approx(100.0)
-    # Si el precio vuelve a caer, el stop no baja, aunque el ATR suba.
-    down = _run(cfg, [_pos("AAA", 110.0, 100.0, atr=9.0)], ledger=up["ledger"])
-    assert down["positions"][0]["hard_stop"] == pytest.approx(100.0)
+    assert up["positions"][0]["hard_stop"] == pytest.approx(112.5)
+    assert up["positions"][0]["stop_source"] == "asegura-ganancia"
+    # Si el precio vuelve a caer, el stop no baja, aunque el ATR suba (y 108 ya cerro bajo 112,5: stop tocado).
+    down = _run(cfg, [_pos("AAA", 108.0, 100.0, atr=9.0)], ledger=up["ledger"])["positions"][0]
+    assert down["hard_stop"] == pytest.approx(112.5)
+    assert "STOP_DURO_TOCADO" in down["flags"]
 
 
 def test_sobre_peso_y_riesgo(cfg: V11Config) -> None:
@@ -208,11 +245,16 @@ def test_split_inverso_y_sin_datos_previos() -> None:
     assert v11.detect_split(80.0, 10.0, None, 1_000.0) is None
 
 
-def test_trailing_chandelier_solo_desde_1_5r_y_sube_el_stop(cfg: V11Config) -> None:
+def test_trailing_chandelier_solo_desde_1r_y_sube_el_stop(cfg: V11Config) -> None:
     first = _run(cfg, [_pos("AAA", 100.0, 100.0, atr=5.0)])  # stop inicial 85, R = 15
-    # Antes de +1,5R (precio 110) el trailing no aplica aunque el nivel este bajo el precio.
+    # Antes de +1R (precio 110, trigger 115) el trailing no aplica aunque el nivel este bajo el precio.
     early = _run(cfg, [{**_pos("AAA", 110.0, 100.0, atr=5.0), "high_20": 112.0, "atr": 4.0}], ledger=first["ledger"])
     assert early["positions"][0]["trailing_stop"] is None
+    # Con +1,07R (116): el Chandelier (118 - 3 x 4 = 106) existe, pero asegurar la mitad (108) es mayor.
+    mid = _run(cfg, [{**_pos("AAA", 116.0, 100.0, atr=5.0), "high_20": 118.0, "atr": 4.0}], ledger=first["ledger"])
+    assert mid["positions"][0]["trailing_stop"] == pytest.approx(106.0)
+    assert mid["positions"][0]["hard_stop"] == pytest.approx(108.0)
+    assert mid["positions"][0]["stop_source"] == "asegura-ganancia"
     # Con +2R (130): maximo 135 - 3 x 4 = 123, sobre el break-even (100).
     up = _run(cfg, [{**_pos("AAA", 130.0, 100.0, atr=5.0), "high_20": 135.0, "atr": 4.0}], ledger=first["ledger"])
     row = up["positions"][0]
@@ -224,9 +266,10 @@ def test_trailing_chandelier_solo_desde_1_5r_y_sube_el_stop(cfg: V11Config) -> N
 def test_un_trailing_sobre_el_precio_no_se_usa(cfg: V11Config) -> None:
     first = _run(cfg, [_pos("AAA", 100.0, 100.0, atr=5.0)])
     out = _run(cfg, [{**_pos("AAA", 130.0, 100.0, atr=5.0), "high_20": 150.0, "atr": 1.0}], ledger=first["ledger"])
-    # 150 - 3 = 147 > 130: no es colocable; queda el break-even.
+    # 150 - 3 = 147 > 130: no es colocable; queda la ganancia asegurada (la mitad de +30 = 115).
     assert out["positions"][0]["trailing_stop"] is None
-    assert out["positions"][0]["stop_source"] == "break-even"
+    assert out["positions"][0]["stop_source"] == "asegura-ganancia"
+    assert out["positions"][0]["hard_stop"] == pytest.approx(115.0)
 
 
 def test_promedio_a_la_baja_se_marca_como_alerta_r9(cfg: V11Config) -> None:
@@ -264,3 +307,216 @@ def test_si_la_posicion_vuelve_se_borra_su_salida(cfg: V11Config) -> None:
     closed = {"AAA": {"date": "2026-11-10", "reason": "stop", "last_price": 80.0}}
     out = _run(cfg, [_pos("AAA", 100.0, 100.0)], closed=closed)
     assert "AAA" not in out["closed"]
+
+
+def test_riesgo_del_factor_bloquea_solo_compras_en_el_factor(cfg: V11Config) -> None:
+    # Dos posiciones del factor con stop de 15 % y peso 25 %: 3,75 % de riesgo cada una (7,5 % > 6 %).
+    out = _run(
+        cfg, [_pos("AAA", 100.0, 100.0, weight=25.0), _pos("BBB", 100.0, 100.0, weight=25.0)], factor=("AAA", "BBB")
+    )
+    summary = out["summary"]
+    assert summary["factor_risk_pct"] == pytest.approx(7.5)
+    assert any("riesgo del factor" in block for block in summary["buy_blocks"])
+    assert summary["overweight"] == ["AAA", "BBB"]  # el bloqueo no agrega ventas: R4b es aparte
+
+
+def test_aporte_va_a_caja_con_bloqueo_general(cfg: V11Config) -> None:
+    rows = [_pos(t, 100.0, 100.0, atr=10.0, weight=11.0) for t in ("AAA", "BBB", "CCC", "DDD")]
+    out = _run(cfg, rows)  # riesgo 4 x 11 % x 30 % = 13,2 % > 12 %
+    plan = out["summary"]["contribution"]
+    assert plan["cash_share_pct"] == 100.0
+    assert plan["candidates"] == []
+    assert "riesgo abierto" in plan["reason"]
+
+
+def test_aporte_prioriza_posiciones_fuera_del_factor_con_cupo(cfg: V11Config) -> None:
+    # stop 15 % => peso maximo al abrir 13,3 %, recortado a 12 %.
+    rows = [
+        _pos("AAA", 100.0, 100.0, weight=3.0),
+        _pos("BBB", 100.0, 100.0, weight=5.0),
+        _pos("CCC", 100.0, 100.0, weight=2.0),
+    ]
+    out = _run(cfg, rows, cash=2.0, factor=("AAA",))
+    plan = out["summary"]["contribution"]
+    assert [c["ticker"] for c in plan["candidates"]] == ["CCC", "BBB"]  # AAA esta en el factor
+    assert plan["cash_share_pct"] == cfg.contribution_cash_share_pct  # caja bajo su objetivo
+    assert "R12" in v11.contribution_line(plan)
+    full = _run(cfg, rows, cash=15.0, factor=("AAA",))["summary"]["contribution"]
+    assert full["cash_share_pct"] == 0.0
+
+
+def test_la_proteccion_se_mide_desde_la_entrada_real(cfg: V11Config) -> None:
+    # Posicion en transicion: ancla de hoy 120 (R = 18), pero la entrada real fue 100.
+    # Anclada, el trailing esperaria 138 (120 + R); desde la entrada parte en 118.
+    pos = {**_pos("AAA", 120.0, 100.0, atr=5.0), "high_20": 125.0, "atr": 6.0}
+    out = _run(cfg, [pos])["positions"][0]
+    assert out["protect_base"] == 100.0
+    assert out["trailing_from"] == pytest.approx(118.0)
+    assert out["trailing_stop"] == pytest.approx(125.0 - 3 * 6.0)  # 107
+    assert out["stop_source"] == "asegura-ganancia"  # 100 + 0,5 x (120 - 100) = 110 supera al trailing
+
+
+def test_una_posicion_en_perdida_no_activa_la_proteccion(cfg: V11Config) -> None:
+    # Entrada 180, precio 156: el pico (el ancla) esta lejos de entrada + R, no hay break-even ni trailing.
+    pos = {**_pos("NVDA", 156.0, 180.0, atr=6.1), "high_20": 165.0, "atr": 9.5}
+    out = _run(cfg, [pos])["positions"][0]
+    assert out["trailing_stop"] is None
+    assert out["stop_source"] == "inicial"
+    assert out["hard_stop"] < 156.0 * 0.85
+
+
+def test_break_even_sube_a_la_entrada_no_al_ancla(cfg: V11Config) -> None:
+    first = _run(cfg, [_pos("AAA", 130.0, 100.0, atr=5.0)])  # ancla 130, R = 19,5, stop inicial 110,5
+    # Pico 130 = +1,54R sobre la entrada: asegura la mitad de la ganancia (115), por encima del inicial (110,5).
+    assert first["positions"][0]["hard_stop"] == pytest.approx(115.0)
+    # Si el ancla fuera menor que la entrada (compra posterior), el break-even iria a la entrada, no al ancla.
+    pos = _pos("BBB", 100.0, 90.0, atr=5.0)  # ancla 100, R = 15, entrada 90: entrada + R = 105
+    up = _run(cfg, [pos])
+    later = _run(cfg, [_pos("BBB", 110.0, 90.0, atr=5.0)], ledger=up["ledger"])["positions"][0]
+    # Ganancia maxima 20 (entrada 90 -> 110) = +1,33R: asegura la mitad sobre la ENTRADA (90 + 10), no sobre el ancla.
+    assert later["stop_source"] == "asegura-ganancia"
+    assert later["hard_stop"] == pytest.approx(100.0)
+    assert later["protect_base"] == 90.0
+
+
+def test_gana_poco_no_se_protege_y_gana_algo_no_pierde(cfg: V11Config) -> None:
+    # Entrada 100, ancla 100, R = 15. +0,3R (104,5): todavia ruido, el stop sigue siendo el inicial.
+    first = _run(cfg, [_pos("AAA", 100.0, 100.0, atr=5.0)])
+    small = _run(cfg, [_pos("AAA", 104.5, 100.0, atr=5.0)], ledger=first["ledger"])["positions"][0]
+    assert small["stop_source"] == "inicial"
+    # +0,6R (109): break-even, no se pierde dinero.
+    mid = _run(cfg, [_pos("AAA", 109.0, 100.0, atr=5.0)], ledger=first["ledger"])["positions"][0]
+    assert mid["hard_stop"] == pytest.approx(100.0)
+    # +1,2R (118): asegura la mitad de la ganancia maxima y se mantiene aunque el precio retroceda.
+    top = _run(cfg, [_pos("AAA", 118.0, 100.0, atr=5.0)], ledger=first["ledger"])
+    assert top["positions"][0]["hard_stop"] == pytest.approx(109.0)
+    back = _run(cfg, [_pos("AAA", 112.0, 100.0, atr=5.0)], ledger=top["ledger"])["positions"][0]
+    assert back["hard_stop"] == pytest.approx(109.0)  # el pico (118) no baja, el stop tampoco
+    assert back["stop_dist_pct"] > 0.0
+
+
+def test_una_posicion_en_perdida_no_vende_por_la_escalera(cfg: V11Config) -> None:
+    # Entrada 180, hoy 156 (-13 %): el pico es el ancla de hoy, muy bajo entrada + 0,5R. No hay break-even.
+    pos = {**_pos("NVDA", 156.0, 180.0, atr=6.1), "high_20": 200.0, "atr": 9.5}
+    out = _run(cfg, [pos])["positions"][0]
+    assert out["stop_source"] == "inicial"
+    assert "STOP_DURO_TOCADO" not in out["flags"]
+
+
+def test_config_adoptada_es_stop_y_chandelier_de_5_atr_sin_escalera() -> None:
+    shipped = load_v11()
+    assert shipped is not None
+    assert shipped.hard_stop_atr_mult == 5.0
+    assert shipped.trailing_atr_mult == 5.0
+    assert shipped.trailing_start_r == 1.0
+    assert shipped.breakeven_r is None
+    assert shipped.lock_start_r is None
+    assert shipped.chandelier_high == "high_20"
+    assert v11.hard_stop_pct(2.0, shipped) == pytest.approx(10.0)  # 5 x 2 %
+    assert v11.hard_stop_pct(8.0, shipped) == pytest.approx(30.0)  # tope del 30 %
+
+
+def test_config_adoptada_no_activa_break_even_ni_ganancia_asegurada() -> None:
+    shipped = load_v11()
+    assert shipped is not None
+    first = _run(shipped, [_pos("AAA", 100.0, 100.0, atr=2.0)])  # stop 90, R = 10
+    row = first["positions"][0]
+    assert row["hard_stop"] == pytest.approx(90.0)
+    assert row["breakeven_from"] is None and row["lock_from"] is None
+    # +100 %: sin escalera, el stop sube solo por el Chandelier (maximo de 20 ruedas - 5 x ATR).
+    up = _run(shipped, [{**_pos("AAA", 200.0, 100.0, atr=2.0), "high_20": 205.0, "atr": 4.0}], ledger=first["ledger"])
+    out = up["positions"][0]
+    assert out["stop_source"] == "trailing"
+    assert out["hard_stop"] == pytest.approx(205.0 - 5 * 4.0)
+    # Una posicion con +4 % (menos de +1R) no cambia su stop: nadie la saca por ruido.
+    small = _run(
+        shipped, [{**_pos("AAA", 104.0, 100.0, atr=2.0), "high_20": 105.0, "atr": 2.0}], ledger=first["ledger"]
+    )
+    assert small["positions"][0]["stop_source"] == "inicial"
+
+
+def test_detect_split_uses_share_count_when_price_also_moves() -> None:
+    from swing.core.v11 import detect_split
+
+    # SNDK 8:1 el 20-nov-2026: 755,16 -> 79,24 (-16 % ese dia); el valor cae 16 %, las acciones x8.
+    assert detect_split(755.16, 79.24, 413_000.0, 348_951.0) == 8.0
+    # Un desplome sin cambio de acciones no es un split.
+    assert detect_split(100.0, 60.0, 1000.0, 600.0) is None
+    # Compra de acciones (mas acciones, mismo precio): no es split.
+    assert detect_split(100.0, 100.0, 1000.0, 1300.0) is None
+
+
+def test_config_reformada_riesgo_coherente_y_sin_ventas_por_tope() -> None:
+    shipped = load_v11()
+    assert shipped is not None
+    assert shipped.risk_per_position_pct == 1.0 and shipped.max_positions == 12
+    assert shipped.max_weight_open_pct == 8.0 and shipped.max_weight_hold_pct == 10.0
+    assert shipped.max_open_risk_pct is None and shipped.max_factor_risk_pct is None  # solo informan
+    assert shipped.max_stress_loss_pct == 30.0
+    assert shipped.core_target_pct == 35.0 and shipped.defensive_target_pct == 20.0
+    assert shipped.overweight_orders is False
+    assert shipped.regime_mode == "scale" and shipped.regime_entry_scale == 0.5
+    # R1 x posiciones no supera el riesgo abierto que el presupuesto de estres tolera.
+    assert shipped.risk_per_position_pct * shipped.max_positions <= 12.0
+    # Peso al abrir: 1 % / distancia al stop, con tope de 8 %.
+    row = _run(shipped, [_pos("AAA", 100.0, 100.0, atr=2.0)])["positions"][0]  # stop 10 % -> 10 %, tope 8 %
+    assert row["max_open_weight_pct"] == pytest.approx(8.0)
+    row = _run(shipped, [_pos("AAA", 100.0, 100.0, atr=6.0)])["positions"][0]  # stop 30 % -> 3,33 %
+    assert row["max_open_weight_pct"] == pytest.approx(1.0 / 0.30)
+
+
+def test_estres_bloquea_compras_y_el_aporte_va_al_defensivo_y_al_nucleo() -> None:
+    shipped = load_v11()
+    assert shipped is not None
+    factor = ("AAA", "BBB")
+    rows = [
+        _pos("AAA", 100.0, 100.0, weight=30.0),
+        _pos("BBB", 100.0, 100.0, weight=20.0),
+        _pos("CCC", 100.0, 100.0, weight=20.0),
+        _pos("EGLN.UK", 100.0, 100.0, weight=5.0),  # oro: fuera del satelite
+    ]
+    out = v11.evaluate(
+        rows, cfg=shipped, today=TODAY, ledger={}, factor_tickers=factor, cash_pct=25.0, drawdown_pct=None
+    )
+    summary = out["summary"]
+    assert [row["ticker"] for row in out["positions"]] == ["AAA", "BBB", "CCC"]  # el oro no entra al satelite
+    # 50 % x 50 % (factor) + 20 % x 35 % (resto) + 5 % x 20 % (oro) = 33 %
+    assert summary["stress_loss_pct"] == pytest.approx(50.0 * 0.50 + 20.0 * 0.35 + 5.0 * 0.20)
+    assert any("perdida en estres" in block for block in summary["buy_blocks"])
+    allocation = summary["allocation"]
+    assert allocation["defensive_pct"] == 5.0 and allocation["core_pct"] == 0.0
+    plan = summary["contribution"]
+    assert [b["bucket"] for b in plan["buckets"]] == ["defensivo", "nucleo"]  # el defensivo primero
+    assert plan["buckets"][0]["gap_pct"] == pytest.approx(15.0)
+    assert "satelite no recibe" in plan["reason"]
+
+
+def test_regimen_en_contra_escala_el_riesgo_sin_bloquear() -> None:
+    shipped = load_v11()
+    assert shipped is not None
+    out = v11.evaluate(
+        [_pos("AAA", 100.0, 100.0, atr=6.0, weight=2.0)],
+        cfg=shipped,
+        today=TODAY,
+        ledger={},
+        factor_tickers=(),
+        cash_pct=50.0,
+        drawdown_pct=None,
+        spy_vs_sma200_pct=-3.0,
+    )
+    summary = out["summary"]
+    assert summary["regime_off"] is True and summary["entry_risk_scale"] == 0.5
+    assert not any("SPY" in block for block in summary["buy_blocks"])  # no bloquea
+    assert out["positions"][0]["max_open_weight_pct"] == pytest.approx(0.5 / 0.30)  # mitad del riesgo
+    assert summary["contribution"]["buckets"]  # el aporte no va al satelite: va al nucleo y al defensivo
+
+
+def test_sobrepeso_es_sugerencia_y_no_orden() -> None:
+    from swing.core.review import build_orders
+
+    shipped = load_v11()
+    assert shipped is not None
+    out = _run(shipped, [{**_pos("AAA", 100.0, 100.0, weight=14.0), "price_vs_sma20_pct": 2.0}])
+    row = out["positions"][0]
+    assert v11.STATUS_OVERWEIGHT in row["flags"] and row["trim_mode"] == "suggest" and row["above_sma20"] is True
+    assert build_orders(out["positions"], []) == []  # no hay orden de venta por sobrepeso

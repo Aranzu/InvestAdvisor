@@ -6,17 +6,25 @@
 start_date: 2026-11-16
 
 # R1 / R2: riesgo por posicion y stop duro = min(tope %, mult x ATR%) bajo el ancla.
-risk_per_position_pct: 2
+# El multiplicador es 5 (antes 3): el backtest de salidas (`swing backtest-exits`, ~63.000 entradas del S&P 500,
+# 2009-2026) mostro que dar holgura al stop y al Chandelier sube los aciertos de 38 % a 57 % con el mismo retorno
+# medio que el stop de 3 x ATR; el costo es una cola mas pesada y posiciones nuevas mas chicas (peso = 2 % / stop).
+risk_per_position_pct: 1
 hard_stop_max_pct: 30
-hard_stop_atr_mult: 3
-# R3 / R5: riesgo abierto total y numero maximo de posiciones.
-max_open_risk_pct: 12
-max_positions: 15
+hard_stop_atr_mult: 5
+# R3: el riesgo abierto total ya no bloquea (null = solo informa); lo reemplaza el presupuesto de estres de mas abajo.
+# R5: maximo de posiciones (12 x 1 % de riesgo = 12 %, coherente con el presupuesto).
+max_open_risk_pct: null
+max_positions: 12
 # R7: tema o sector (alerta; bloquea compras, sin ventas forzadas).
 max_theme_pct: 25
 # R4b: peso maximo en mantencion; si lo supera se recorta a trim.
-max_weight_hold_pct: 12
-max_weight_hold_trim_pct: 10
+max_weight_hold_pct: 10
+max_weight_hold_trim_pct: 8
+# Peso maximo al abrir una posicion (peso = riesgo / distancia al stop, con este tope).
+max_weight_open_pct: 8
+# Sobrepeso: false = el review solo SUGIERE un recorte oportunista (un tercio del exceso, sin plazo); no es orden.
+overweight_orders: false
 # R6: caja objetivo, blanda (solo informa).
 cash_target_pct: 10
 # R8: modo defensivo por caida del patrimonio ajustada por aportes.
@@ -24,18 +32,64 @@ defensive_drawdown_pct: 15
 # Alarma desde la entrada: obliga a re-evaluar la tesis dentro de N sesiones.
 alarm_loss_pct: 20
 alarm_review_sessions: 5
-# Break-even: el stop sube al ancla al llegar a +N R.
-breakeven_r: 1.5
-# Trailing Chandelier: maximo de 20 ruedas - N x ATR14, solo desde +N R.
-trailing_atr_mult: 3
-trailing_start_r: 1.5
+# Proteccion de ganancias, medida desde la ENTRADA real (sin entrada, desde el ancla) y en multiplos de R
+# (R = distancia del ancla a su stop inicial). Una posicion en perdida no activa nada.
+#  - Trailing Chandelier: desde +trailing_start_r, maximo de 20 ruedas - trailing_atr_mult x ATR14 (solo sube).
+#  - Break-even (breakeven_r) y asegurar ganancia (lock_start_r + lock_fraction): `null` = apagados. El backtest
+#    mostro que cuestan ~2 puntos de retorno por operacion y sacan de la posicion por ruido normal (1-2 ATR).
+trailing_atr_mult: 5
+trailing_start_r: 1
+breakeven_r: null
+lock_start_r: null
+lock_fraction: 0
 # R11: sesiones de espera antes de volver a comprar un ticker que salio por stop duro.
 reentry_cooldown_sessions: 10
 # Tope escalonado del factor IA (bloquea compras; no obliga a vender).
 factor_name: ia_ampliada
 factor_schedule:
-  - {since: 2026-11-16, max_pct: 49}
-  - {since: 2027-02-01, max_pct: 44}
-  - {since: 2027-05-01, max_pct: 40}
+  - {since: 2026-11-16, max_pct: 30}
+# Riesgo agregado del factor IA (suma de riesgos hasta el stop de sus posiciones). Se mueven juntas,
+# asi que el riesgo por posicion subestima la perdida conjunta. Sobre el tope: bloquea compras en el
+# factor; no obliga a vender.
+max_factor_risk_pct: null
+# R12, destino del aporte mensual (diversifica sin vender): con un bloqueo general de compras (riesgo
+# abierto, modo defensivo o SPY bajo SMA200) todo el aporte queda en caja; si no, esta fraccion va a caja
+# mientras la caja este bajo su objetivo y el resto a posiciones fuera del factor IA con cupo.
+contribution_cash_share_pct: 50
+contribution_max_candidates: 3
+
 # Ventana (sesiones) de la correlacion media por pares y la beta de la cartera.
 correlation_sessions: 60
+
+# Presupuesto de perdida en estres (reemplaza R3 y R13): peso de cada bloque x su golpe, en % del patrimonio. Los golpes salen
+# de las peores caidas historicas (scripts/calibrar_estres.py, docs/CALIBRACION_ESTRES.md): factor IA -50 % (2009+: -48,8 %,
+# 2008: -61,7 %; ya cayo -47 % desde el 2026-10-06), resto de acciones -35 % (2009+: -38,6 %), ETF amplio -35 % (SPY 2009+: -34,1 %),
+# oro -20 % y renta fija corta -3 % (supuestos: no hay datos en el cache). Sobre el tope: sin compras en el satelite y los aportes
+# van al defensivo y al nucleo; no hay ventas forzadas. Con nucleo 35 + satelite 30 + defensivo 20 + caja 10-15, el estres da ~28 %.
+max_stress_loss_pct: 30
+stress_factor_shock_pct: 50
+stress_other_shock_pct: 35
+stress_core_shock_pct: 35
+stress_gold_shock_pct: 20
+stress_bond_shock_pct: 3
+
+# Bloques fuera del satelite (sin stop, alarma ni peso maximo). Tickers como salen del export de XTB (el sufijo .US se
+# omite). Disponibles en XTB segun sus fichas y KID (verifica el ticker exacto y la moneda al comprar):
+#  - nucleo: iShares Core S&P 500 (CSPX.UK), Vanguard S&P 500 (VUSA.UK), Invesco S&P 500 (SPXS.UK USD, P500.DE EUR).
+#  - oro: iShares Physical Gold ETC (EGLN.UK), Invesco Physical Gold ETC (SGLD.UK), WisdomTree Physical Gold (GBSE.IT),
+#    SPDR Gold MiniShares (GLDM, cotiza en USD en EE. UU.). Los ETC tienen riesgo de credito del emisor.
+#  - renta fija: iShares USD Treasury 7-10 anos (CBU0.UK), iShares Core Global Aggregate (AGGU.UK), Treasury 20+ (DTLA.UK).
+#    Una letra corta (tipo IB01/SGOV) no aparecio en XTB: sin confirmar.
+# Los tickers .UK/.DE/.IT no tienen mapeo a Yahoo: el valor entra por el export, pero sin precio ni stop (no los necesitan).
+core_tickers: [CSPX.UK, VUSA.UK, SPXS.UK, P500.DE]
+gold_tickers: [EGLN.UK, SGLD.UK, GBSE.IT, GLDM]
+bond_tickers: [CBU0.UK, AGGU.UK, DTLA.UK]
+# Objetivos de asignacion (% del patrimonio). Se alcanzan con los aportes, sin vender el satelite.
+core_target_pct: 35
+defensive_target_pct: 20
+
+# Regimen de mercado: con SPY bajo su SMA200 las compras nuevas siguen permitidas pero con la mitad del riesgo
+# (`block` = frenar toda compra, como hasta el 2026-11-20). El backtest de cartera (scripts/backtest_cartera.py)
+# no mostro que bloquear ayude al satelite (-3 puntos de retorno anual sin menor caida maxima).
+regime_mode: scale
+regime_entry_scale: 0.5
