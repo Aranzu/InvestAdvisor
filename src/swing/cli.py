@@ -521,7 +521,17 @@ def review(
     purchases += [(row.ticker, row.open_date, row.purchase_value_clp) for row in model.closed]
     summary_v11 = v11.get("summary") if isinstance(v11, dict) else None
     blocks_now = [str(x) for x in (summary_v11 or {}).get("buy_blocks") or []] if isinstance(summary_v11, dict) else []
-    deviations = purchase_deviations(purchases, since=v11_start, blocks=blocks_now)
+    instruments = (
+        set(v11_cfg.core_tickers + v11_cfg.gold_tickers + v11_cfg.bond_tickers) if v11_cfg is not None else set()
+    )
+    deviations = purchase_deviations(
+        purchases,
+        since=v11_start,
+        blocks=blocks_now,
+        exempt=instruments,
+        equity_clp=model.cash_balance_clp + model.open_value_clp,
+        pocket_pct=v11_cfg.free_pocket_pct if v11_cfg is not None else None,
+    )
     informe = render_review(
         stats_report,
         orders,

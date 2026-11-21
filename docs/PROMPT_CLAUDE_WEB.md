@@ -36,6 +36,7 @@ ordenes.
 | Trailing | desde +1R sobre tu entrada (R = distancia del ancla a su stop inicial): maximo de 20 ruedas - 5 x ATR14, solo sube. No hay break-even ni ganancia asegurada | |
 | Alarma | -20 % desde la **entrada real**: re-evaluar la tesis en 5 sesiones | |
 | R12 | Destino del aporte | con bloqueo general (estres, defensivo) o SPY bajo SMA200: 100 % a caja; si no, 50 % a caja bajo su objetivo y el resto a posiciones fuera del factor IA, en OK y con cupo |
+| Estructura | objetivo: nucleo (ETF S&P 500) 35 %, satelite ~30 %, defensivo (oro y renta fija) 20 %, caja 10-15 %; los aportes van primero al defensivo y al nucleo; compras fuera de las reglas solo desde un bolsillo libre de 3 % del patrimonio | |
 | Factor IA | tope de **30 %** que **solo bloquea compras** en el factor (sin escalones de fecha) | |
 | Regimen | SPY bajo su SMA200: las compras siguen permitidas pero con **la mitad del riesgo** (el backtest de cartera no mostro que bloquear ayude); el aporte va a caja | |
 | Seleccion | F-Score de Piotroski >= 7, margen operativo > 0, FCF > 0, momentum 12-1 en el tercio superior, sobre SMA200 | |

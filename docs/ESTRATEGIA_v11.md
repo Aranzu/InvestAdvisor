@@ -130,7 +130,7 @@ construccion sin crear expectativa. No hay evidencia propia de que la estrategia
    moneda en XTB, una letra corta (no aparecio) y la cobertura de USD/CLP.
 1. Backtest con puerta de validacion (expectativa neta, intervalo de confianza, profit factor, SQN). **Hecho el de salidas**
    (`swing backtest-exits`, ~63.000 entradas pareadas del S&P 500, 2009-2026; ver el ultimo `output/backtest_salidas_*.md`).
-   Hecho tambien el de **cartera** (`scripts/backtest_cartera.py`, ver `docs/BACKTEST_CARTERA.md`): sin F-Score ni 2008. Pendiente la
+   Hecho tambien el de **cartera** (`swing validar`, ver `docs/BACKTEST_CARTERA.md`): sin F-Score ni 2008. Pendiente la
    seleccion con fundamentales. Originalmente: primero el de
    **salidas** (ya hecho; falta la seleccion): solo necesita precios; la seleccion requiere
    fundamentales con fecha original (sin sesgo de anticipacion).

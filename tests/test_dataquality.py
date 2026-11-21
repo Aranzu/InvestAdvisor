@@ -227,3 +227,13 @@ def test_rebased_series_empalma_el_split_al_historico() -> None:
     assert out.bars[0].close == pytest.approx(25.0)
     assert out.bars[0].volume == pytest.approx(4_000.0)
     assert out.bars[1].close == pytest.approx(25.0)
+
+
+def test_to_yahoo_symbol_mapea_los_etf_europeos_de_xtb() -> None:
+    from swing.adapters.data_yahoo import to_yahoo_symbol
+
+    assert to_yahoo_symbol("CSPX.UK") == "CSPX.L"
+    assert to_yahoo_symbol("GBSE.IT") == "GBSE.MI"
+    assert to_yahoo_symbol("P500.DE") == "P500.DE"
+    assert to_yahoo_symbol("AAPL.US") == "AAPL"
+    assert to_yahoo_symbol("BRK.B") == "BRK-B"

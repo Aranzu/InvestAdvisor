@@ -24,7 +24,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -327,30 +327,44 @@ def purchase_deviations(
     *,
     since: dt.date,
     blocks: Sequence[str],
+    exempt: Collection[str] = (),
+    equity_clp: float | None = None,
+    pocket_pct: float | None = None,
 ) -> list[str]:
     """Compras desde ``since`` (inicio de v11) que la estrategia no habria permitido o que hay que justificar.
 
     ``purchases`` = (ticker, fecha de apertura, valor de compra en CLP) de lotes abiertos y cerrados, tambien
     los abiertos y cerrados el mismo dia. Cada compra se compara con los bloqueos vigentes: es una verificacion
     contra el estado actual, no una reconstruccion historica; el usuario confirma si el bloqueo ya regia ese dia.
+    Los tickers ``exempt`` (nucleo y defensivo) nunca son desvio. Con ``pocket_pct`` y el patrimonio, las compras
+    fuera de las reglas caben en el **bolsillo libre** (acumulado, en orden de fecha) y se listan sin marcar desvio.
     """
     grouped: dict[tuple[str, dt.date], float] = {}
     for ticker, opened, value in purchases:
-        if opened >= since:
+        if opened >= since and ticker not in set(exempt):
             grouped[(ticker, opened)] = grouped.get((ticker, opened), 0.0) + value
+    pocket = (equity_clp or 0.0) * (pocket_pct or 0.0) / 100.0
+    used = 0.0
     lines: list[str] = []
     for (ticker, opened), value in sorted(grouped.items(), key=lambda item: (item[0][1], item[0][0])):
         earlier = any(t == ticker and o < opened for t, o, _ in purchases)
         suffix = " (promedio de una posicion que ya tenias: R9)" if earlier else ""
-        if blocks:
+        if blocks and used + value <= pocket + 1e-6:
+            used += value
+            lines.append(
+                f"{ticker}: compra del {opened.isoformat()} por {value:,.0f} CLP{suffix}. Con las compras bloqueadas, cabe en tu "
+                f"bolsillo libre ({used:,.0f} de {pocket:,.0f} CLP): no es desvio si tenia stop definido y esperaste 24 horas."
+            )
+        elif blocks:
             lines.append(
                 f"{ticker}: compra del {opened.isoformat()} por {value:,.0f} CLP{suffix}. DESVIO probable: hoy las compras "
-                f"estan bloqueadas ({'; '.join(blocks)}). Una compra fuera de las reglas se registra como desvio."
+                f"estan bloqueadas ({'; '.join(blocks)}) y supera el bolsillo libre ({pocket:,.0f} CLP). Una compra fuera de las "
+                "reglas se registra como desvio."
             )
         else:
             lines.append(
                 f"{ticker}: compra del {opened.isoformat()} por {value:,.0f} CLP{suffix}. Sin bloqueos hoy: "
-                f"confirma que viene de `screen` y que respeta R1 (2 % de riesgo) y los topes."
+                "confirma que viene de `screen` y que respeta R1 (1 % de riesgo) y los topes."
             )
     return lines
 
@@ -569,7 +583,7 @@ def render_review(
     kind = "orden real en XTB" if stop_kind == "orden" else "alerta de precio (sin orden en XTB)"
     lines += [
         "---",
-        f"Stops: se tratan como {kind}. La estrategia v11 esta **sin validar** (sin backtest).",
+        f"Stops: se tratan como {kind}. La seleccion de la estrategia v11 esta **sin validar**; el tamano, el regimen y las salidas tienen un backtest con sesgo de supervivencia (`swing validar`).",
         "*No es asesoria financiera personalizada; es un informe de apoyo a tu decision.*",
         "",
     ]

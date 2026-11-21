@@ -102,6 +102,11 @@ _EXT_QUOTE_FIELDS: tuple[str, ...] = (
 )
 
 
+#: Sufijos de mercado de XTB distintos de ``.US`` y su equivalente en Yahoo (ETF de Londres, Alemania e Italia).
+#: Los precios de Londres pueden venir en peniques (GBp): sirven para mostrar, no para dimensionar posiciones.
+_XTB_EXCHANGE_SUFFIXES = {".UK": ".L", ".IT": ".MI", ".PL": ".WA"}
+
+
 def to_yahoo_symbol(ticker: str) -> str:
     """Ticker del broker -> symbol de Yahoo.
 
@@ -112,6 +117,9 @@ def to_yahoo_symbol(ticker: str) -> str:
     symbol = ticker.strip().upper()
     if symbol.endswith(_XTB_SUFFIX):
         symbol = symbol[: -len(_XTB_SUFFIX)]
+    for xtb, yahoo in _XTB_EXCHANGE_SUFFIXES.items():  # ETF europeos de XTB: CSPX.UK -> CSPX.L
+        if symbol.endswith(xtb) and len(symbol) > len(xtb):
+            return symbol[: -len(xtb)] + yahoo
     return _CLASS_TO_DASH.get(symbol, symbol)
 
 

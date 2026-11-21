@@ -237,3 +237,20 @@ def test_purchase_deviations_flags_blocked_purchases() -> None:
         [*purchases, ("ANT", dt.date(2026, 11, 20), 1.0)], since=dt.date(2026, 11, 16), blocks=[]
     )
     assert "R9" in again[1]
+
+
+def test_compras_del_nucleo_no_son_desvio_y_el_bolsillo_libre_las_absorbe() -> None:
+    from swing.core.review import purchase_deviations
+
+    since, blocks = dt.date(2026, 11, 16), ["perdida en estres 39.4% > 30%"]
+    purchases = [
+        ("CSPX.UK", dt.date(2026, 11, 23), 5_000_000.0),  # nucleo: nunca es desvio
+        ("AAA", dt.date(2026, 11, 24), 900_000.0),  # cabe en el bolsillo (3 % de 40 M = 1,2 M)
+        ("BBB", dt.date(2026, 11, 25), 800_000.0),  # lo supera
+    ]
+    lines = purchase_deviations(
+        purchases, since=since, blocks=blocks, exempt={"CSPX.UK"}, equity_clp=40_000_000.0, pocket_pct=3.0
+    )
+    assert not any("CSPX" in line for line in lines)
+    assert "bolsillo libre" in lines[0] and "DESVIO" not in lines[0]
+    assert "DESVIO" in lines[1]

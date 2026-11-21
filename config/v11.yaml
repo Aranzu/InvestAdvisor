@@ -90,12 +90,15 @@ gold_tickers: [EGLN.UK, SGLD.UK, GBSE.IT, GLDM]
 bond_tickers: [CBU0.UK, AGGU.UK, DTLA.UK]
 # Objetivos de asignacion (% del patrimonio). Se alcanzan con los aportes, sin vender el satelite.
 core_target_pct: 35
+# Bolsillo libre: compras fuera de las reglas (sin screen o con bloqueos) hasta este % del patrimonio acumulado no se marcan como
+# desvio, siempre con stop definido antes y 24 horas de espera. Las compras del nucleo y del defensivo nunca son desvio.
+free_pocket_pct: 3
 # Aporte mensual regular (CLP): el motor estima cuanto tarda la cartera en llegar a su estructura (stats y review).
 monthly_contribution_clp: 1500000
 defensive_target_pct: 20
 
 # Regimen de mercado: con SPY bajo su SMA200 las compras nuevas siguen permitidas pero con la mitad del riesgo
-# (`block` = frenar toda compra, como hasta el 2026-11-20). El backtest de cartera (scripts/backtest_cartera.py)
+# (`block` = frenar toda compra, como hasta el 2026-11-20). El backtest de cartera (`swing validar`)
 # no mostro que bloquear ayude al satelite (-3 puntos de retorno anual sin menor caida maxima).
 regime_mode: scale
 regime_entry_scale: 0.5

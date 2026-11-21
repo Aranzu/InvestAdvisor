@@ -71,4 +71,5 @@ ruta relativa en `output/`) para que el usuario lo abra con un clic.
 - `state/`, `output/`, `cache/`, `posiciones/` y `.secrets/` no se versionan.
 - Los tests no deben escribir en `state/` (hay un aislamiento en `tests/conftest.py`).
 - Cambios de reglas: editar `config/v11.yaml` y `docs/ESTRATEGIA_v11.md` juntos.
-- Estado: **NO VALIDADO** (sin backtest). No afirmar que la estrategia funciona.
+- Estado: **seleccion NO VALIDADA**. Validado solo el tamano, el regimen y las salidas (backtest de cartera y de salidas con sesgo de
+  supervivencia, sin F-Score ni 2008; `swing validar`). No afirmar que la estrategia funciona.

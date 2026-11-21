@@ -123,6 +123,13 @@ Solo lo que no existe o no se pudo abrir tras intentarlo (di qué intentaste).
   correr** `review` antes de entregar. No entregues un informe con "Cobertura incompleta".
 - Usa `swing stats` solo si el usuario pide únicamente el informe de indicadores.
 
+## 5b. Núcleo, defensivo y recortes (parte del review)
+- Las compras de ETF del núcleo, oro y renta fija (`core_tickers`, `gold_tickers`, `bond_tickers`) nunca son desvío. Si el usuario compra
+  un ETF cuyo ticker no está en `config/v11.yaml`, avísale que lo agregue (o agrégalo tú) para que cuente en la asignación.
+- Los recortes oportunistas (~2 %/mes del satélite, sólo en rebotes sobre la SMA20) son sugerencias: preséntalos con ticker, acciones,
+  monto y rendimiento contra la entrada, y recuérdale que no hay plazo.
+- Las compras fuera de las reglas caben en el bolsillo libre (3 % del patrimonio) sólo con stop definido antes y 24 horas de espera.
+
 ## 6. Compras (solo si el usuario las pide o hay caja y cupo)
 - Bloqueadas si: más de 12 posiciones, pérdida en estrés > 30 %, factor (30 %) o tema (25 %) sobre su tope o
   modo defensivo (caída ≥ 15 %). Con SPY bajo su SMA200 se puede comprar con la mitad del riesgo.
