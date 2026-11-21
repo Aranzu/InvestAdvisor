@@ -314,6 +314,7 @@ def evaluate(
                 "stop_dist_pct": dist_pct,
                 "risk_pct": risk_pct,
                 "max_open_weight_pct": max_open_weight,
+                "value_clp": value_clp,
                 "trim_mode": "order" if cfg.overweight_orders else "suggest",
                 "above_sma20": (_num(item.get("price_vs_sma20_pct")) or 0.0) > 0.0
                 if item.get("price_vs_sma20_pct") is not None
@@ -361,7 +362,9 @@ def evaluate(
     other_pct = sum(r["weight_equity_pct"] for r in rows if r["ticker"] not in factor_set)
 
     def _bucket(names: set[str]) -> float:
-        return sum((_num(item.get("weight_equity_pct")) or 0.0) for item in positions if str(item.get("ticker")) in names)
+        return sum(
+            (_num(item.get("weight_equity_pct")) or 0.0) for item in positions if str(item.get("ticker")) in names
+        )
 
     core_pct, gold_pct, bond_pct = _bucket(core_set), _bucket(gold_set), _bucket(bond_set)
     stress_loss = (
@@ -389,7 +392,9 @@ def evaluate(
         general.append(f"perdida en estres {stress_loss:.1f}% > {cfg.max_stress_loss_pct:g}%")
     if defensive:
         general.append("modo defensivo por caida del patrimonio")
-    regime_note = f"SPY bajo su SMA200 ({spy_vs_sma200_pct:+.1f} %)" if regime_off and spy_vs_sma200_pct is not None else ""
+    regime_note = (
+        f"SPY bajo su SMA200 ({spy_vs_sma200_pct:+.1f} %)" if regime_off and spy_vs_sma200_pct is not None else ""
+    )
     if regime_note and cfg.regime_mode == "block":
         general.append(regime_note)
     if count > cfg.max_positions:
@@ -402,6 +407,17 @@ def evaluate(
             "(solo compras en el factor)"
         )
     blocks += general
+    trims = opportunistic_trims(
+        rows,
+        cfg=cfg,
+        factor_tickers=factor_set,
+        reduce_needed=bool(
+            (cfg.max_stress_loss_pct is not None and stress_loss > cfg.max_stress_loss_pct)
+            or factor_pct > cap
+            or any(STATUS_OVERWEIGHT in r["flags"] for r in rows)
+        ),
+        factor_over=factor_pct > cap,
+    )
     # El aporte mensual tambien va a caja con el regimen en contra, aunque no bloquee compras (modo ``scale``).
     contribution_blocks = list(general) + ([regime_note] if regime_note and cfg.regime_mode == "scale" else [])
     contribution = contribution_plan(
@@ -428,6 +444,7 @@ def evaluate(
         "max_factor_risk_pct": cfg.max_factor_risk_pct,
         "stress_loss_pct": stress_loss,
         "allocation": allocation,
+        "opportunistic_trims": trims,
         "max_stress_loss_pct": cfg.max_stress_loss_pct,
         "regime_off": regime_off,
         "regime_mode": cfg.regime_mode,
@@ -510,6 +527,58 @@ def contribution_plan(
     return {"cash_share_pct": cash_share, "candidates": candidates, "reason": reason}
 
 
+def opportunistic_trims(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    cfg: V11Config,
+    factor_tickers: Collection[str],
+    reduce_needed: bool,
+    factor_over: bool,
+) -> list[dict[str, Any]]:
+    """Recortes oportunistas del satelite (sugerencia semanal, sin plazo ni orden).
+
+    Presupuesto semanal = ``opportunistic_trim_monthly_pct`` % del valor del satelite / 4. Solo posiciones que **cierran sobre su
+    SMA20** (rebote) y sin el stop tocado. Prioridad: sobrepeso (un tercio del exceso), luego los miembros del factor si este
+    supera su tope (hasta 10 % de la posicion), de mayor peso a menor. Nunca vende en una caida.
+    """
+    if cfg.opportunistic_trim_monthly_pct is None or not reduce_needed:
+        return []
+    total = sum(_num(r.get("value_clp")) or 0.0 for r in rows)
+    weekly = total * cfg.opportunistic_trim_monthly_pct / 100.0 / 4.0
+    if weekly <= 0.0:
+        return []
+    factor_set = set(factor_tickers)
+    candidates: list[tuple[int, float, Mapping[str, Any], float, str]] = []
+    for r in rows:
+        value = _num(r.get("value_clp")) or 0.0
+        weight = float(r.get("weight_equity_pct") or 0.0)
+        if r.get("above_sma20") is not True or STATUS_STOP in r["flags"] or value <= 0.0 or weight <= 0.0:
+            continue
+        if STATUS_OVERWEIGHT in r["flags"] and r.get("trim_to_pct"):
+            excess = max(0.0, (weight - float(r["trim_to_pct"])) / weight)
+            candidates.append((0, -weight, r, value * excess / 3.0, "sobrepeso"))
+        elif factor_over and r["ticker"] in factor_set:
+            candidates.append((1, -weight, r, value * 0.10, f"factor {cfg.factor_name} sobre su tope"))
+    candidates.sort(key=lambda c: (c[0], c[1]))
+    out: list[dict[str, Any]] = []
+    left = weekly
+    for _, _, r, cap_value, kind in candidates:
+        if left <= 0.0:
+            break
+        amount = min(cap_value, left)
+        left -= amount
+        out.append(
+            {
+                "ticker": r["ticker"],
+                "value_clp": amount,
+                "fraction": amount / float(r["value_clp"]),
+                "reason": kind,
+                "ret_entry_pct": r.get("ret_entry_pct"),
+            }
+        )
+    return out
+
+
 def _bucket_gaps(allocation: Mapping[str, Any] | None) -> list[dict[str, Any]]:
     """Bloques bajo su objetivo, el defensivo primero (es el que mas baja el estres)."""
     if not allocation:
@@ -533,7 +602,9 @@ def contribution_line(plan: Mapping[str, Any]) -> str:
         f"{c.get('ticker')} (cupo {float(c.get('room_pct') or 0.0):.1f} pp)" for c in plan.get("candidates") or []
     )
     share = float(plan.get("cash_share_pct") or 0.0)
-    buckets = ", ".join(f"{b.get('bucket')} (faltan {float(b.get('gap_pct') or 0.0):.1f} pp)" for b in plan.get("buckets") or [])
+    buckets = ", ".join(
+        f"{b.get('bucket')} (faltan {float(b.get('gap_pct') or 0.0):.1f} pp)" for b in plan.get("buckets") or []
+    )
     head = f"{share:g} % a caja" + (f"; resto a {buckets}" if buckets else f"; resto a {names}" if names else "")
     return f"Destino del aporte (R12): {head}. Motivo: {plan.get('reason')}."
 

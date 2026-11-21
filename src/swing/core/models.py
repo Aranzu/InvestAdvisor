@@ -161,6 +161,9 @@ class V11Config(StrictModel):
     # Peso maximo al abrir (``None`` = ``max_weight_hold_pct``) y orden o sugerencia de recorte por sobrepeso.
     max_weight_open_pct: float | None = Field(default=None, gt=0.0, le=100.0)
     overweight_orders: bool = True
+    # Recortes oportunistas del satelite: presupuesto mensual (% del valor del satelite) que el review sugiere vender, en
+    # rebotes (cierre sobre la SMA20), cuando el estres, el factor o el peso estan sobre su tope. ``None`` = sin sugerencias.
+    opportunistic_trim_monthly_pct: float | None = Field(default=None, gt=0.0, le=100.0)
     # Presupuesto de perdida en estres: peso del factor x golpe + resto x golpe (``None`` = apagado).
     max_stress_loss_pct: float | None = Field(default=None, gt=0.0, le=100.0)
     stress_factor_shock_pct: float = Field(default=45.0, gt=0.0, le=100.0)

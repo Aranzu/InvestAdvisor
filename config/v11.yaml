@@ -25,6 +25,10 @@ max_weight_hold_trim_pct: 8
 max_weight_open_pct: 8
 # Sobrepeso: false = el review solo SUGIERE un recorte oportunista (un tercio del exceso, sin plazo); no es orden.
 overweight_orders: false
+# Recortes oportunistas: presupuesto mensual (% del valor del satelite) que el review sugiere vender en rebotes (cierre sobre la SMA20)
+# mientras el estres, el factor IA o el peso esten sobre su tope: sobrepeso primero y luego los miembros del factor. Con aportes de
+# 1,5 M CLP al mes, ~2 % (~0,7 M) lleva la cartera a su estructura objetivo en ~16-18 meses (docs/CALIBRACION_ESTRES.md).
+opportunistic_trim_monthly_pct: 2
 # R6: caja objetivo, blanda (solo informa).
 cash_target_pct: 10
 # R8: modo defensivo por caida del patrimonio ajustada por aportes.

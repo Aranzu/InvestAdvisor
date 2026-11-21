@@ -28,7 +28,7 @@ de metodos conocidos, no un sistema derivado de una sola fuente. Los parametros 
 | R2 | Stop duro | el menor entre 30 % bajo el ancla y **5 x ATR(14)** bajo el ancla |
 | R3 | **Presupuesto de perdida en estres** = peso de cada bloque x su golpe: factor IA 50 %, resto de acciones 35 %, nucleo 35 %, oro 20 %, renta fija 3 % (`docs/CALIBRACION_ESTRES.md`; reemplaza al riesgo abierto, que solo informa) | <= 30 % del patrimonio; sobre el tope: sin compras en el satelite y el aporte al defensivo y al nucleo, sin ventas forzadas |
 | R4 | Peso al abrir | riesgo / distancia al stop, maximo 8 % (3,3 % con stop de 30 %); la mitad del riesgo si SPY esta bajo su SMA200 |
-| R4b | Peso maximo en mantencion | 10 %. **No es orden**: el review sugiere un recorte oportunista (un tercio del exceso hasta 8 %, como mucho una vez por semana, con el cierre sobre su SMA20), sin plazo |
+| R4b | Peso maximo en mantencion | 10 %. **No es orden**: el review sugiere **recortes oportunistas** semanales, sin plazo (ver abajo) |
 | R5 | Numero de posiciones | <= 12 (sobre el tope: sin posiciones nuevas) |
 | R6 | Caja objetivo | 10 %, **blanda**: solo informa |
 | R7 | Tema o sector | <= 25 %: bloquea compras en ese tema, sin ventas |
@@ -53,6 +53,13 @@ previas a v11, el precio de la primera sesion v11 (se fija una sola vez y el sto
   que comprar a medio riesgo mejora el peor ano de 12 meses; la prueba no incluye 2008 y tiene sesgo de supervivencia.
 - Cada candidata lleva tesis en 2 lineas y que la invalida (la escribe Claude Code), stop duro, tamano y
   earnings (sin reporte en <= 5 sesiones).
+
+### Recortes oportunistas (reemplazan a la venta forzada por peso, factor y estres)
+Mientras el estres, el factor IA o el peso esten sobre su tope, el review sugiere cada semana vender hasta un cuarto de
+`opportunistic_trim_monthly_pct` (2 %) del valor del satelite, **solo de posiciones que cierran sobre su SMA20** (rebote) y sin el
+stop tocado. Prioridad: sobrepeso (un tercio del exceso hasta 8 %) y luego los miembros del factor IA si este supera su tope (hasta
+10 % de la posicion), de mayor a menor peso. Es sugerencia: no se acumula y nunca se pide en una caida. Con aportes de 1,5 M CLP al mes,
+lleva la cartera a su estructura objetivo en ~16-18 meses en vez de ~3 anos (`docs/CALIBRACION_ESTRES.md`).
 
 ## Capa 3. Salidas
 - **Stop duro:** R2; solo sube.

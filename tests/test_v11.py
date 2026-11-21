@@ -520,3 +520,55 @@ def test_sobrepeso_es_sugerencia_y_no_orden() -> None:
     row = out["positions"][0]
     assert v11.STATUS_OVERWEIGHT in row["flags"] and row["trim_mode"] == "suggest" and row["above_sma20"] is True
     assert build_orders(out["positions"], []) == []  # no hay orden de venta por sobrepeso
+
+
+def test_recortes_oportunistas_solo_en_rebote_y_con_presupuesto() -> None:
+    shipped = load_v11()
+    assert shipped is not None
+
+    def row(ticker: str, weight: float, above: bool) -> dict[str, object]:
+        return {
+            **_pos(ticker, 100.0, 100.0, weight=weight),
+            "value_clp": weight * 1_000_000.0,
+            "price_vs_sma20_pct": 2.0 if above else -2.0,
+        }
+
+    # Satelite de 50 M CLP: presupuesto semanal = 2 % / 4 de 50 M = 250.000 CLP. AAA (sobrepeso) va primero y agota el presupuesto.
+    rows = [
+        row("AAA", 14.0, True),
+        row("BBB", 9.0, True),
+        row("CCC", 9.0, True),
+        row("DDD", 9.0, False),
+        row("EEE", 9.0, True),
+    ]
+    out = v11.evaluate(
+        rows,
+        cfg=shipped,
+        today=TODAY,
+        ledger={},
+        factor_tickers=("BBB", "CCC", "DDD", "EEE"),  # 36 % > tope de 30 %
+        cash_pct=0.0,
+        drawdown_pct=None,
+    )
+    trims = out["summary"]["opportunistic_trims"]
+    assert trims and trims[0]["ticker"] == "AAA" and trims[0]["reason"] == "sobrepeso"
+    assert "DDD" not in {t["ticker"] for t in trims}  # no cierra sobre su SMA20: no se vende en una caida
+    assert sum(t["value_clp"] for t in trims) <= 50_000_000.0 * 0.02 / 4.0 + 1e-6  # presupuesto semanal
+    # Con presupuesto de sobra, el factor sobre su tope aporta recortes de hasta 10 % de la posicion.
+    big = [row("BBB", 9.0, True), row("CCC", 9.0, True), row("DDD", 9.0, True), row("EEE", 9.0, True)]
+    more = v11.evaluate(
+        big,
+        cfg=shipped,
+        today=TODAY,
+        ledger={},
+        factor_tickers=("BBB", "CCC", "DDD", "EEE"),
+        cash_pct=0.0,
+        drawdown_pct=None,
+    )
+    assert {t["reason"] for t in more["summary"]["opportunistic_trims"]} == {"factor ia_ampliada sobre su tope"}
+    # Sin rebote en ninguna: no hay sugerencia.
+    down = [row("AAA", 14.0, False), row("BBB", 9.0, False)]
+    none = v11.evaluate(
+        down, cfg=shipped, today=TODAY, ledger={}, factor_tickers=("BBB",), cash_pct=0.0, drawdown_pct=None
+    )
+    assert none["summary"]["opportunistic_trims"] == []

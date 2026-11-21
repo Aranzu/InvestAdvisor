@@ -475,7 +475,9 @@ def render_review(
             f"(tope {_pct(summary.get('max_stress_loss_pct'), 0)}); golpes por bloque en config/v11.yaml."
         )
     alloc = summary.get("allocation")
-    if isinstance(alloc, Mapping) and (alloc.get("core_target_pct") is not None or alloc.get("defensive_target_pct") is not None):
+    if isinstance(alloc, Mapping) and (
+        alloc.get("core_target_pct") is not None or alloc.get("defensive_target_pct") is not None
+    ):
         steps.append(
             f"Asignacion: nucleo {_pct(alloc.get('core_pct'))} (objetivo {_pct(alloc.get('core_target_pct'), 0)}), "
             f"satelite {_pct(alloc.get('satellite_pct'))}, defensivo {_pct(alloc.get('defensive_pct'))} "
@@ -489,18 +491,37 @@ def render_review(
             f"Regimen en contra (SPY bajo su SMA200): una compra nueva entra con {scale * 100:.0f} % del riesgo normal."
         )
     volumes = {row.ticker: row.context.get("volume") for row in report.rows}
-    for item in v11_rows:
-        if STATUS_OVERWEIGHT not in (item.get("flags") or []) or item.get("trim_mode", "order") == "order":
-            continue
-        weight, target = float(item.get("weight_equity_pct") or 0.0), float(item.get("trim_to_pct") or 0.0)
-        third = max(0.0, (weight - target) / weight / 3.0) if weight > 0.0 else 0.0
-        raw = volumes.get(str(item.get("ticker")))
-        shares = f" (~{float(raw) * third:.2f} acciones)" if isinstance(raw, (int, float)) else ""
-        above = item.get("above_sma20")
-        state = "hoy cierra sobre su SMA20: es buen momento" if above else "espera un cierre sobre su SMA20"
+    trims = [t for t in (summary.get("opportunistic_trims") or []) if isinstance(t, Mapping)]
+    if trims:
+        parts = []
+        for trim in trims:
+            raw = volumes.get(str(trim.get("ticker")))
+            fraction = float(trim.get("fraction") or 0.0)
+            shares = f"~{float(raw) * fraction:.2f} acciones, " if isinstance(raw, (int, float)) else ""
+            ret = trim.get("ret_entry_pct")
+            vs = f", {float(ret):+.1f} % vs tu entrada" if isinstance(ret, (int, float)) else ""
+            parts.append(
+                f"{trim.get('ticker')} ({shares}{float(trim.get('value_clp') or 0.0):,.0f} CLP, {trim.get('reason')}{vs})"
+            )
         steps.append(
-            f"Recorte oportunista (sin plazo) de {item.get('ticker')}: pesa {weight:.2f} % sobre el maximo; "
-            f"vender un tercio del exceso{shares}, como mucho una vez por semana; {state}."
+            "Recorte oportunista de esta semana (sugerencia, sin plazo; cierran sobre su SMA20): "
+            + "; ".join(parts)
+            + ". "
+            "Presupuesto: un cuarto del recorte mensual; si no lo haces esta semana, no se acumula."
+        )
+    elif (
+        summary.get("overweight")
+        or (
+            summary.get("stress_loss_pct") is not None
+            and summary.get("max_stress_loss_pct") is not None
+            and float(summary["stress_loss_pct"]) > float(summary["max_stress_loss_pct"])
+        )
+    ):
+        waiting = ", ".join(str(x) for x in summary.get("overweight") or [])
+        steps.append(
+            "Recorte oportunista: ninguna posicion candidata cierra sobre su SMA20 (no se vende en una caida)"
+            + (f"; sobre su peso maximo: {waiting}" if waiting else "")
+            + ". Se sugiere en cuanto haya un rebote."
         )
     plan = summary.get("contribution")
     contribution = contribution_line(plan) if isinstance(plan, Mapping) else ""

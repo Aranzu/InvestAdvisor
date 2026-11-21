@@ -25,7 +25,7 @@ ordenes.
 | R1 | Riesgo por posicion al **abrir** (peso = riesgo / distancia al stop, maximo 8 %). En abiertas solo avisa | 1 % del patrimonio |
 | R2 | Stop duro | el menor entre 30 % y 5 x ATR14 bajo el ancla; solo sube |
 | R3 | Presupuesto de perdida en estres (peso por bloque x golpe: factor IA 50 %, resto de acciones 35 %, ETF amplio 35 %, oro 20 %, renta fija 3 %) | <= 30 % del patrimonio; sobre el tope: sin compras en el satelite y el aporte al defensivo y al nucleo, **sin ventas forzadas**. El riesgo abierto solo informa |
-| R4b | Peso maximo en mantencion | 10 %: **no es orden**; el review sugiere un recorte oportunista (un tercio del exceso, sin plazo, como mucho semanal, con cierre sobre la SMA20) |
+| R4b | Peso maximo en mantencion | 10 %: **no es orden**; el review sugiere recortes oportunistas semanales (hasta 2 %/mes del valor del satelite, solo posiciones que cierran sobre su SMA20; sobrepeso primero y luego el factor IA si supera su tope), sin plazo |
 | R5 | Posiciones | <= 12 (sobre el tope: sin posiciones nuevas) |
 | R6 | Caja objetivo | 10 %, **blanda** (solo informa) |
 | R7 | Tema o sector | <= 25 %: bloquea compras, sin ventas |
