@@ -1,38 +1,43 @@
 # Estrategia v11 (la unica estrategia del proyecto)
 
-Estado: **codificada, NO VALIDADA** (sin backtest). Es una sintesis de metodos conocidos, no un sistema
-derivado de una sola fuente. Los parametros viven en `config/v11.yaml`; este documento explica las reglas.
+Estado: **codificada; la seleccion NO esta validada**. Reformada el 2026-11-20 (ver `docs/PROPUESTA_REFORMA_v12.md` y
+`docs/BACKTEST_CARTERA.md`): riesgo coherente, presupuesto de estres, sin ventas por topes y sin horizonte. Es una sintesis
+de metodos conocidos, no un sistema derivado de una sola fuente. Los parametros viven en `config/v11.yaml`.
 
 ## Principios
 - Tres capas: **riesgo de cuenta** (rigida), **seleccion** (calidad + momentum) y **salidas** (stop duro,
   break-even, trailing y alarma de tesis).
 - El codigo calcula y senala; **Claude Code valida** (tesis, fuentes primarias, noticias) y el usuario decide.
   No se usa ninguna API de IA externa.
-- Solo hay dos clases de orden del motor: **R10** (stop duro tocado) y **R4b** (peso sobre el maximo). Todo
-  lo demas es aviso o bloqueo de compras: **no hay ventas forzadas por tope de tema o de factor**.
+- Solo hay **una** clase de orden del motor: **R10** (stop duro tocado). Todo lo demas es aviso, sugerencia o
+  bloqueo de compras: **no hay ventas forzadas por tope de peso, tema, factor ni estres**. Se vende por stop o por
+  tesis rota con evidencia primaria (juicio, con su argumento contrario).
 
 ## Decisiones del usuario
-- Riesgo 2 % por posicion, stop duro 30 %, riesgo abierto total 12 % y maximo **15 posiciones**.
-- Liquidacion marzo-mayo 2027: **meta flexible, no fecha terminal** (se van cerrando posiciones con ganancia
-  aceptable; el aviso llega 60 dias antes).
-- Factor IA: se quiere **reducir sin forzar cierres** en mal momento.
+- Riesgo **1 %** por posicion, stop duro 30 %, maximo **12 posiciones**, peso maximo al abrir 8 % (reforma 2026-11-20).
+- **Sin horizonte ni fecha de liquidacion** (decision del 2026-11-20): la estrategia no tiene plazo y no hay prisa
+  por vender.
+- Factor IA: se quiere **reducir sin forzar cierres** en mal momento. La diversificacion se hace con los
+  **aportes** (R12), los bloqueos de compra y recortes oportunistas opcionales, no vendiendo posiciones en perdida.
 - Revision diaria de alarmas tras el cierre; entre alarmas no se opera.
 
 ## Capa 1. Riesgo de cuenta (rigida)
 | Id | Regla | Valor |
 |---|---|---|
-| R1 | Perdida maxima por posicion (entrada a stop duro): define el tamano **al abrir** (peso = 2 % / distancia al stop). En posiciones abiertas solo avisa, no recorta | 2 % del patrimonio |
-| R2 | Stop duro | el menor entre 30 % bajo el ancla y 3 x ATR(14) bajo el ancla |
-| R3 | Riesgo abierto total (suma de los riesgos hasta el stop duro) | <= 12 %; sobre el tope: sin compras nuevas, sin ventas forzadas |
-| R4 | Peso al abrir | riesgo / distancia al stop (maximo ~6,7 % con stop de 30 %) |
-| R4b | Peso maximo en mantencion | 12 %; si lo supera, recortar a 10 % |
-| R5 | Numero de posiciones | <= 15 (sobre el tope: sin posiciones nuevas) |
+| R1 | Perdida maxima por posicion (entrada a stop duro): define el tamano **al abrir** (peso = 1 % / distancia al stop, con tope 8 %). En posiciones abiertas solo avisa, no recorta | 1 % del patrimonio |
+| R2 | Stop duro | el menor entre 30 % bajo el ancla y **5 x ATR(14)** bajo el ancla |
+| R3 | **Presupuesto de perdida en estres** = peso de cada bloque x su golpe: factor IA 50 %, resto de acciones 35 %, nucleo 35 %, oro 20 %, renta fija 3 % (`docs/CALIBRACION_ESTRES.md`; reemplaza al riesgo abierto, que solo informa) | <= 30 % del patrimonio; sobre el tope: sin compras en el satelite y el aporte al defensivo y al nucleo, sin ventas forzadas |
+| R4 | Peso al abrir | riesgo / distancia al stop, maximo 8 % (3,3 % con stop de 30 %); la mitad del riesgo si SPY esta bajo su SMA200 |
+| R4b | Peso maximo en mantencion | 10 %. **No es orden**: el review sugiere un recorte oportunista (un tercio del exceso hasta 8 %, como mucho una vez por semana, con el cierre sobre su SMA20), sin plazo |
+| R5 | Numero de posiciones | <= 12 (sobre el tope: sin posiciones nuevas) |
 | R6 | Caja objetivo | 10 %, **blanda**: solo informa |
 | R7 | Tema o sector | <= 25 %: bloquea compras en ese tema, sin ventas |
-| R8 | Caida del patrimonio >= 15 % desde su maximo (ajustado por aportes) | modo defensivo: sin compras |
+| R8 | Caida del patrimonio >= 15 % desde su maximo (ajustado por aportes) | modo defensivo: sin compras (no esta en el backtest de cartera) |
 | R9 | No promediar a la baja | anadir bajo la entrada media exige re-evaluar la tesis (el panel lo avisa) |
 | R10 | Stop duro tocado (cierre bajo el stop) | vender 100 % la sesion siguiente, sin excepcion por tesis |
 | R11 | Re-entrada tras un stop | no antes de 10 sesiones (`screen` lo aplica); ademas SMA50 recuperada y RS 3M > 0 |
+| R12 | Destino del aporte mensual | con un bloqueo general (estres, modo defensivo) o SPY bajo SMA200: 100 % a caja. Si no: 50 % a caja mientras este bajo su objetivo y el resto a posiciones **fuera del factor IA**, en estado OK y con cupo (peso < peso maximo al abrir), las de mas cupo primero |
+| R13 | (retirada) Riesgo agregado del factor IA: lo cubre el presupuesto de estres de R3 | solo informa |
 
 Base de pesos: patrimonio (equity XTB, incluye caja). **Ancla** del stop: la entrada; para las posiciones
 previas a v11, el precio de la primera sesion v11 (se fija una sola vez y el stop solo sube).
@@ -43,29 +48,51 @@ previas a v11, el precio de la primera sesion v11 (se fija una sola vez y el sto
   Simplificaciones: ROA con activos del mismo cierre y apalancamiento = deuda de largo plazo / activos.
 - **Momentum 12-1:** retorno a 252 ruedas sin las ultimas 21, percentil >= 67 en el universo.
 - **Tecnico y liquidez:** precio sobre la SMA200, extension sobre la SMA50 <= 20 %, liquidez y precio minimos.
-- **Mercado:** SPY bajo su SMA200 bloquea las compras (regimen de Faber).
+- **Mercado:** SPY bajo su SMA200 ya **no bloquea** las compras: entran con la mitad del riesgo (`regime_mode: scale`). El
+  backtest de cartera mostro que bloquear no ayuda al satelite (-3 puntos de retorno anual sin menor caida maxima) y
+  que comprar a medio riesgo mejora el peor ano de 12 meses; la prueba no incluye 2008 y tiene sesgo de supervivencia.
 - Cada candidata lleva tesis en 2 lineas y que la invalida (la escribe Claude Code), stop duro, tamano y
   earnings (sin reporte en <= 5 sesiones).
 
 ## Capa 3. Salidas
 - **Stop duro:** R2; solo sube.
-- **Break-even:** al llegar a +1,5R el stop sube al ancla.
-- **Trailing Chandelier:** maximo de 20 ruedas - 3 x ATR(14), activo desde +1,5R, solo sube y solo si el nivel
-  queda bajo el precio.
-- **Alarma a -20 % desde la entrada:** re-evaluacion obligatoria de la tesis en 5 sesiones. Si la calidad falla
+- **Trailing Chandelier (proteccion de ganancias):** desde **+1R sobre tu entrada real** (no desde el ancla de
+  transicion; R = distancia del ancla a su stop inicial), el stop pasa a ser el mayor entre el stop vigente y
+  `maximo de 20 ruedas - 5 x ATR(14)`; solo sube y solo si el nivel queda bajo el precio. Una posicion en perdida no
+  activa nada: nadie la saca por un rebote, y el pico solo cuenta desde la primera sesion v11 (no vende por lo
+  ocurrido antes).
+- **Sin break-even ni "asegurar ganancia":** existen en el motor (`breakeven_r`, `lock_start_r`, `lock_fraction`) pero
+  estan apagados (`null`). El backtest de salidas los midio y cuestan ~2 puntos de retorno por operacion; el break-even
+  desde +1R es redundante con el Chandelier.
+- **Por que 5 x ATR (decision del 2026-11-16, basada en `swing backtest-exits`):** ~63.000 entradas pareadas del
+  S&P 500 (2009-2026, horizonte de 6 meses). Stop y Chandelier de 5 x ATR igualan el retorno medio del stop de 3 x ATR
+  (+4,3 % contra +4,1 %, diferencia no significativa) pero suben los aciertos de 38 % a 57 % y la mediana de -4,5 % a
+  +2,5 %; se repite en las cuatro epocas. El costo es una cola mas pesada (peor 5 %: -15,2 % contra -11,9 %; perdidas
+  de mas de 20 %: 1,5 % contra 0,5 %). La escalera anterior (break-even a +0,5R, asegurar 50 %, Chandelier de 3 x ATR)
+  fue la peor variante probada. **Sigue sin validarse la seleccion** y el universo tiene sesgo de supervivencia.
+- **Alarma a -20 % desde la entrada:** re-evaluacion obligatoria de la tesis en 5 sesiones, con un **veredicto escrito** (tesis, que la invalida y
+  fuente) en `state/analisis_cierre.md`; el review marca la alarma VENCIDA si pasan las 5 sesiones. Si la calidad falla
   (F-Score < 5, FCF negativo dos trimestres, guia rebajada o evento material) se sale; si no, se mantiene hasta el
   stop duro.
 
 ## Factor IA
 - Mapa (21 tickers): AMD, NVDA, AVGO, ASML, MU, SNDK, AMAT, TSM, ARM, MRVL, QCOM, INTC, KLAC, LRCX, SNPS, CDNS,
   ANET, VRT, SMCI, DELL y SPCX (`config/factors.yaml`). Semiconductores y equipos cuentan **dentro** del factor.
-- Tope escalonado que solo bloquea compras: 49 % desde la primera sesion v11, 44 % desde 2027-02-01 y 40 % desde
-  2027-05-01 (`factor_schedule`). Pendiente de confirmar: las fechas y si SPCX, SNPS y CDNS pertenecen al factor.
+- **Tope de 30 %** (antes escalonado 49 -> 44 -> 40 %), que solo bloquea compras en el factor: la cartera converge
+  con los aportes y recortes oportunistas, **sin plazo y sin vender por apuro**.
+- **Estres (R3):** las posiciones del factor caen juntas (2026-11-05: MU y AMD -17 % en un dia; 2026-11-20: NVDA, AMD, AVGO y MU
+  -12 a -14 %), asi que el riesgo por posicion subestima la perdida conjunta. Por eso el factor se mide con un golpe de
+  -45 % (resto de acciones -30 %). Los golpes son supuestos a calibrar con las peores caidas por factor. Pendiente de
+  confirmar: si SPCX, SNPS y CDNS pertenecen al factor.
 
 ## Transicion de las posiciones previas a v11
 - Reciben **un stop duro nuevo desde el precio de la primera sesion v11**, no desde su entrada historica. El riesgo
-  real contra la entrada puede superar el 2 % en las que ya estan en perdida; la alarma de -20 % sigue vigente.
-- Caja objetivo y maximo de 15 posiciones se alcanzan gradualmente (hasta 8 semanas), sin ventas de golpe.
+  real contra la entrada puede superar el 1 % en las que ya estan en perdida; la alarma de -20 % sigue vigente.
+- Caja objetivo, maximo de 12 posiciones y peso se alcanzan con el tiempo y los aportes, **sin ventas de golpe ni plazo**.
+- Si mas del 30 % de las posiciones activan la alarma de -20 % el mismo dia, el veredicto es **uno solo por causa comun** y solo se
+  detalla lo particular de cada una.
+- **Compra fuera de las reglas** (sin `screen`, con bloqueos o sobre el tope de posiciones): el review la lista como desvio. Solo
+  cabe en un bolsillo libre de hasta 3 % del patrimonio, con stop definido antes y 24 horas de espera.
 
 ## Operacion con el motor
 - **Un solo disparador:** el usuario escribe `review` a Claude Code (skill `revision-cierre`). Corre `swing stats`,
@@ -86,11 +113,20 @@ previas a v11, el precio de la primera sesion v11 (se fija una sola vez y el sto
 | Tamano por riesgo fijo; riesgo abierto total | Turtle, Van Tharp, Elder | Estandar de riesgo |
 | Break-even y trailing Chandelier | LeBeau; practica de swing | Convencion |
 
-**Lo que NO es una fuente de ventaja:** los parametros (30 %, 2 %, +1,5R, F-Score 7) son convenciones, el unico
+**Lo que NO es una fuente de ventaja:** los parametros (30 %, 2 %, +1R, F-Score 7) son convenciones, el unico
 arbitro es un backtest que **no se ha corrido**, y la salida con break-even sube el porcentaje de aciertos por
 construccion sin crear expectativa. No hay evidencia propia de que la estrategia funcione.
 
 ## Pendientes
-1. Backtest con puerta de validacion (expectativa neta, intervalo de confianza, profit factor, SQN).
-2. Confirmar el escalon del factor IA y la pertenencia de SPCX, SNPS y CDNS.
-3. Evaluar el diario de decisiones tras unos meses de datos.
+0. **Nucleo y defensivo (ya en el motor):** objetivo 35 % de ETF amplio y 20 % de oro y renta fija (`core_tickers`, `gold_tickers`,
+   `bond_tickers` en `config/v11.yaml`; sin stop ni peso maximo). Pendiente: comprar los instrumentos y verificar su ticker exacto y su
+   moneda en XTB, una letra corta (no aparecio) y la cobertura de USD/CLP.
+1. Backtest con puerta de validacion (expectativa neta, intervalo de confianza, profit factor, SQN). **Hecho el de salidas**
+   (`swing backtest-exits`, ~63.000 entradas pareadas del S&P 500, 2009-2026; ver el ultimo `output/backtest_salidas_*.md`).
+   Hecho tambien el de **cartera** (`scripts/backtest_cartera.py`, ver `docs/BACKTEST_CARTERA.md`): sin F-Score ni 2008. Pendiente la
+   seleccion con fundamentales. Originalmente: primero el de
+   **salidas** (ya hecho; falta la seleccion): solo necesita precios; la seleccion requiere
+   fundamentales con fecha original (sin sesgo de anticipacion).
+2. Comparar el diario contra un benchmark en CLP (SPY o ACWI convertidos al USD/CLP del dia).
+3. Confirmar el escalon del factor IA y la pertenencia de SPCX, SNPS y CDNS.
+4. Evaluar el diario de decisiones tras unos meses de datos.

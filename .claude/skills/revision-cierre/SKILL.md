@@ -9,75 +9,131 @@ Eres el **validador final**. El motor calcula; tú lees, investigas y decides qu
 recomienda. No ejecutas órdenes. Reglas en `CLAUDE.md` y `docs/ESTRATEGIA_v11.md`.
 
 **Un solo disparador: el usuario dice "review" y tú haces TODO el proceso**, sin pedirle
-comandos intermedios ni preguntarle por cada paso: indicadores → documentos primarios y
-noticias → tu análisis → `swing review` → entrega con enlaces. Tu análisis se escribe *antes*
-de generar el review y el review lo incluye en su Veredicto. (`swing stats`, `swing review` y
-`swing screen` son comandos internos de este flujo; el usuario no tiene que ejecutarlos.)
-Solo pregunta si falta algo que no puedes resolver (p. ej. no hay export nuevo en `posiciones/`).
+comandos intermedios ni preguntarle por cada paso: indicadores → documento primario y noticias de
+**cada** posición → autorrevisión → tu análisis → `swing review` → entrega con enlaces.
+(`swing stats`, `swing review` y `swing screen` son comandos internos; el usuario no los ejecuta.)
+
+**Regla de oro: el usuario no debe tener que pedirte "revisa lo pendiente".** Todo lo que se pueda
+verificar se verifica antes de generar el informe. "No verificado" es solo para lo que de verdad no
+existe o no se pudo abrir tras intentar las alternativas del paso 2. "No lo busqué" nunca es una
+razón válida. Solo pregunta si falta algo que no puedes resolver (p. ej. no hay export nuevo).
+
+## 0. Hora y fecha
+- El motor usa la **última sesión cerrada**: la de hoy cuenta 90 min después del cierre de NY
+  (`min_minutes_after_close`). En Chile: 19:30 de noviembre a marzo, 18:30 en marzo-abril y
+  septiembre-noviembre, 17:30 de abril a septiembre. Antes de esa hora, la fecha es la sesión anterior.
+- `swing stats` y `swing review` usan la misma fecha. La que imprime el resumen del stats
+  ("Ultimo cierre regular (AAAA-MM-DD)") es la que va en `Datos al:` del análisis.
+- Si el export es más nuevo que esa fecha (el usuario lo bajó antes del margen), avisa y ofrece
+  esperar a la hora indicada. No escribas el análisis con otra fecha.
 
 ## 1. Indicadores (`swing stats`)
-- Confirma que hay un `.xlsx` nuevo en `posiciones/` (el más reciente manda; avisa si su
-  fecha es anterior al último cierre).
-- Ejecuta `swing stats` (Bash, desde la raíz; el `.venv` está en `.venv\Scripts`). Si hay
-  errores de datos de un ticker, repite o decláralo.
-- Lee primero `output/resumen_stats_*.md` (pocos KB: Panel v11, earnings cercanos y los
-  documentos primarios por posición). Solo si necesitas una fila concreta abre
-  `output/stats_*.md` (≈50 KB; solo la fila que necesites). Un `-` en "Documento" significa que no hubo un
-  8-K/10-Q ligado a la fecha de resultados: búscalo tú (EDGAR) en vez de usar uno equivocado.
-- Revisa en el panel las alertas **R9** (se promedió a la baja: exige re-evaluar la tesis) y
-  **R11** (ticker en espera de re-entrada tras un stop), y la sección "Diario" del review
-  (resultado de recomendaciones previas): menciona en tu análisis si las reglas acertaron.
-- Si el stats marca el margen operativo cerca del umbral de −300 pb, confírmalo con el
-  documento primario antes de contarlo (Yahoo y el reporte pueden usar bases distintas).
-- Verifica a mano una fila (peso = valor ÷ patrimonio; stop duro = ancla × (1 − min(30 %, 3×ATR%))).
+- Confirma que hay un `.xlsx` nuevo en `posiciones/` (el más reciente manda).
+- Ejecuta `swing stats` (Bash, desde la raíz; `.venv\Scripts`). Si hay errores de datos de un
+  ticker, repite o decláralo.
+- Lee `output/resumen_stats_*.md` (Panel v11, earnings y documento primario por posición). Abre
+  `output/stats_*.md` solo para filas concretas: la tabla "Earnings, analistas y deterioro de tesis"
+  trae la fecha de resultados y las revisiones de analistas de cada ticker.
+- Verifica a mano una fila (peso = valor ÷ patrimonio; stop = ancla × (1 − min(30 %, 3×ATR%))).
 
-## 2. Analizar (tu parte)
-- Por cada posición con alerta (stop tocado, alarma −20 %, sobrepeso, earnings ≤ 5 sesiones,
-  split anunciado): busca reporte primario y noticias recientes (WebSearch; verifica el año de
-  la fuente) y aplica la tesis: ¿se deterioró (guía rebajada, márgenes, FCF negativo 2 trimestres)?
-- **Abre el documento primario de cada posición con alerta** (opción A, sin código): toma la
-  URL de la columna "Documento" de `stats` (sección "Earnings, analistas y deterioro de tesis
-  (V1)") y lánzalo con un agente `web-fetch` por posición, en paralelo, pidiendo cifras
-  exactas (ingresos, margen operativo GAAP, FCF = operativo − capex, guía vs consenso, deuda,
-  acciones, riesgos/litigios) y que distinga texto literal de resumen. **Verifica antes de
-  usarlo:** que sea el documento esperado (tipo, trimestre, fecha del dateline); el enlace del
-  stats a veces apunta a otro 8-K (MU: salida de una directora) o trae fecha errónea (NVDA).
-  Si el stats y la fuente primaria difieren más de 5 % relativo o 100 pb, **manda la fuente** y
-  anota la discrepancia. Etiqueta cada cifra PRIMARIA, PRIMARIA con reserva (parte del
-  documento llegó resumida) o SECUNDARIA; una señal SECUNDARIA no basta para vender.
-- Un hallazgo extraordinario (cambio de CEO, investigación, fraude) se **corrobora con una
-  segunda fuente** antes de recomendar nada; si no se puede, dilo y baja la convicción a 4.
-- Etiqueta cada recomendación **REGLA** (cita regla y cifra) o **JUICIO** (con el mejor
-  argumento contrario). Convicción solo 4, 6 u 8.
-- Una venta por regla se dice así: "reduce riesgo de concentración, no predice el precio".
-- No cambies una decisión por insistencia, solo por evidencia nueva que nombres.
-- Declara qué no pudiste verificar (fuentes secundarias, datos faltantes, SOXX sospechoso).
+## 2. Investigar TODAS las posiciones (en paralelo, en una sola tanda)
+Lanza todo **en el mismo mensaje**, para que corra en paralelo:
+- **Un agente `web-fetch` por posición** (todas, no solo las con alerta) con el documento primario
+  del último reporte. Pide cifras exactas: ingresos, margen operativo GAAP, FCF = operativo − capex,
+  guía vs consenso, deuda y caja, y riesgos. Pide también que separe el texto literal del resumen y
+  que confirme el tipo, trimestre y fecha del documento.
+  - Si "Documento" es `-`, o el documento es de otra empresa o trimestre, pídele al agente que lo
+    busque en el enlace de **EDGAR** del resumen o en el sitio de inversionistas, y que **no use
+    cifras de otro año**.
+  - Si el documento llega cortado, pide la parte que falta (estados financieros y MD&A).
+- **WebSearch** (con mes y año; verifica el año de cada fuente):
+  - **Mercado:** 1-2 búsquedas sobre la semana (índices, tasas, sector IA/semis, USD/CLP).
+  - **Cada posición:** al menos 1 búsqueda de noticias y su próximo catalizador.
+  - **Posiciones con alerta** (stop cerca, alarma −20 %, sobrepeso, earnings ≤ 5 sesiones, R9,
+    split): ~3 búsquedas.
+- **Hallazgo extraordinario** (CEO, investigación, fraude, demanda): busca la **fuente primaria**
+  (comunicado de la empresa, 8-K) y una segunda fuente. Si es una demanda, confirma su fecha y si es
+  nueva. Sin corroborar, la convicción es 4 y no cambia órdenes.
+- Si más del 30 % de las posiciones activan la alarma de −20 % el mismo día, escribe **un solo veredicto por causa
+  común** y detalla solo lo particular de cada una.
+- Si stats y fuente difieren > 5 % relativo o 100 pb, manda la fuente; anota la discrepancia.
+- Etiqueta cada cifra: PRIMARIA, PRIMARIA con reserva (parte llegó resumida) o SECUNDARIA.
+  Una SECUNDARIA no basta para vender.
+- Revisa R9, R11 y el "Diario" del review (¿acertaron las reglas?).
 
-## 3. Guardar el análisis (`state/analisis_cierre.md`)
-Escribe el archivo **antes** de ejecutar `review`. Primera línea obligatoria:
-`Datos al: AAAA-MM-DD` (el último cierre que muestra el stats). Después, en Markdown y
-corto: alarmas con su veredicto (mantener/recortar, REGLA o JUICIO, convicción), alertas
-fechadas, lo que no verificaste y las decisiones que necesita el usuario, con las fuentes
-como enlaces. El archivo está en `state/` (no se versiona). Si la fecha no coincide con la
-del review, el review no lo incluye como vigente y lo avisa.
+**Recomendación por acción:** MANTENER, RECORTAR, VENDER o SALIR, etiquetada **REGLA** (cita la
+regla y la cifra; solo R10, stop tocado, obliga; el sobrepeso R4b es una sugerencia de recorte oportunista, sin plazo) o **JUICIO** (con el mejor argumento
+contrario). Convicción 4, 6 u 8: 8 = primario abierto y revisiones de analistas a favor; 6 = primario
+abierto, o secundarias sólidas; 4 = sin primario o dato sospechoso.
+- El usuario **no quiere vender en mal momento** posiciones con la tesis intacta y con analistas
+  proyectando mejoras: la diversificación va por aportes (R12).
+- Si la tesis está rota con evidencia **primaria** (pérdida operativa, FCF negativo sostenido sin
+  inversión que lo explique, deuda sobre caja, revisiones fuertemente a la baja), sí recomienda
+  salir (JUICIO). Di explícitamente por qué el argumento de "no vender en mal momento" no aplica.
+- Una venta por regla: "reduce riesgo de concentración, no predice el precio". No cambies una
+  decisión por insistencia, solo por evidencia.
+- SL y TP **no los inventas**: el motor los pone (SL = stop duro; TP = precio desde el que el stop sube:
+  trailing Chandelier de 5 x ATR desde +1R sobre la entrada del usuario; sin break-even; no hay take profit fijo).
 
-## 4. Review (`swing review`)
-- Ejecuta `swing review`: corre `stats` por dentro, genera las órdenes por regla e incluye
-  tu análisis en la sección 1 (Veredicto), como "Análisis del validador (Claude Code)".
+## 3. Autorrevisión (obligatoria, antes de escribir el análisis)
+Recorre esta lista. Si algo falla, vuelve al paso 2 (otra tanda en paralelo) antes de seguir:
+- [ ] Las N posiciones del panel tienen documento primario abierto, del trimestre correcto.
+- [ ] Las N tienen noticias de este mes y un catalizador con fecha.
+- [ ] Todo hallazgo extraordinario tiene fuente primaria o está marcado "sin corroborar".
+- [ ] Ningún "no pude verificar" se debe a no haberlo intentado (EDGAR, IR y otra búsqueda).
+- [ ] La recomendación de cada posición sigue siendo coherente con lo que encontraste; ajusta la
+      convicción si cambió la fuente.
+- [ ] `Datos al:` coincide con la fecha del stats (paso 0).
+
+## 4. Guardar el análisis (`state/analisis_cierre.md`) con ESTA plantilla
+El review reparte cada sección en su lugar. Respeta los títulos `##` y escribe un `### TICKER` por
+posición; las secciones con otro título van al anexo. El motor comprueba la cobertura: cada bloque
+debe traer `Recomendacion`, `Argumento` (con al menos una cifra etiquetada **PRIMARIA**) y
+`Catalizadores`.
+
+```markdown
+Datos al: AAAA-MM-DD
+
+## Contexto de mercado
+3-6 líneas: qué movió al mercado esta semana y qué significa para la cartera (con fechas y fuentes).
+
+## Hechos relevantes
+- **TICKER (fecha):** hecho, cifra y fuente [enlace]; PRIMARIA/SECUNDARIA.
+
+## Por accion
+### TICKER
+**Recomendacion:** MANTENER (JUICIO, conviccion 6)
+**Argumento:** tesis y cifras del documento primario (tipo y fecha, PRIMARIA), revisiones de
+analistas y el mejor argumento contrario.
+**Catalizadores:** próximos eventos con fecha (resultados, guía, producto, juicio, split).
+
+## Conclusion y proximos pasos
+Conclusión en 2-3 líneas y pasos numerados con fecha (órdenes, alertas a poner en XTB, decisiones
+que necesitas del usuario).
+
+## No verificado
+Solo lo que no existe o no se pudo abrir tras intentarlo (di qué intentaste).
+```
+
+## 5. Review (`swing review`)
+- Ejecuta `swing review`. Genera las órdenes por regla y reparte tu análisis en este orden:
+  contexto de mercado, hechos relevantes, recomendación por acción (con SL y TP del motor),
+  conclusión, y al final el anexo.
+- Si la terminal imprime `cobertura: ...` o `aviso: el analisis es de ...`, **corrígelo y vuelve a
+  correr** `review` antes de entregar. No entregues un informe con "Cobertura incompleta".
 - Usa `swing stats` solo si el usuario pide únicamente el informe de indicadores.
 
-## 5. Compras (solo si el usuario las pide o hay caja y cupo)
-- Bloqueadas si: más de 15 posiciones, riesgo abierto > 12 %, factor/tema sobre su tope,
-  modo defensivo (caída ≥ 15 %) o SPY bajo su SMA200.
+## 6. Compras (solo si el usuario las pide o hay caja y cupo)
+- Bloqueadas si: más de 12 posiciones, pérdida en estrés > 30 %, factor (30 %) o tema (25 %) sobre su tope o
+  modo defensivo (caída ≥ 15 %). Con SPY bajo su SMA200 se puede comprar con la mitad del riesgo.
 - `swing screen --top 10` (lento). Para cada candidato: tesis en 2 líneas y qué la invalida,
-  stop duro, tamaño (2 % ÷ distancia al stop, ≤ 12 %), earnings (sin reporte en ≤ 5 sesiones).
+  stop duro, tamaño (1 % ÷ distancia al stop, ≤ 8 %; la mitad con SPY bajo su SMA200), earnings (sin reporte en ≤ 5 sesiones).
 
-## 6. Entregar (conclusión primero, corto)
-0. **Enlace a cada informe generado** (review, stats y, si corrió, screen) como link
-   markdown con la ruta relativa, p. ej. [review](output/review_….md), para abrirlo con un
-   clic. Usa el nombre real que imprimió el comando (`Recomendacion escrita en …`,
-   `stats escrito en …`, `Informe escrito en …`), no uno inventado.
-1. Qué hacer la próxima sesión (fecha real): órdenes en tabla (acciones, tipo, motivo REGLA/JUICIO).
-2. Alertas y lo que se mantiene (una línea).
-3. Decisiones que necesito del usuario.
-4. Cierra con: no es asesoría financiera personalizada.
+## 7. Entregar (conclusión primero, corto)
+0. **Enlace a cada informe generado** (review, stats y, si corrió, screen) como link markdown con la
+   ruta relativa, usando el nombre real que imprimió el comando.
+1. Contexto de mercado en 2 líneas y hechos más relevantes.
+2. Tabla por acción: recomendación (REGLA/JUICIO), SL, TP (protección) y catalizador más cercano.
+3. Conclusión y próximos pasos con fecha real; decisiones que necesito del usuario.
+4. Lo no verificado, en una línea, solo si queda algo.
+5. Cierra con: no es asesoría financiera personalizada.
