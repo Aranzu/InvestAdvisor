@@ -334,7 +334,7 @@ def evaluate(
                 if item.get("price_vs_sma20_pct") is not None
                 else None,
                 "trim_to_pct": cfg.max_weight_hold_trim_pct if overweight else None,
-                "trim_ladder": _trim_ladder(price, weight, cfg, ticker),
+                "trim_ladder": _trim_ladder(price, weight, cfg, ticker, entry),
                 "trim_reason": _trim_reason(ticker, overweight, cfg),
                 "trim_after_pct": _trim_after(ticker, weight, overweight, cfg),
                 "alarm_sessions": alarm_sessions,
@@ -569,19 +569,26 @@ def _trim_after(ticker: str, weight: float, overweight: bool, cfg: V11Config) ->
     return weight * (1.0 - fraction) if fraction > 0.0 else None
 
 
-def _trim_ladder(price: float, weight: float, cfg: V11Config, ticker: str) -> list[dict[str, float]]:
-    """Tramos de venta limite: ``[{price, fraction, step_pct}]``; ``fraction`` es de la posicion entera.
+def _trim_ladder(
+    price: float, weight: float, cfg: V11Config, ticker: str, entry: float | None = None
+) -> list[dict[str, float]]:
+    """Tramos de venta limite: ``[{price, fraction, step_pct, vs_entry_pct}]``; ``fraction`` es de la posicion entera.
 
     Cubre el exceso de peso (sobrepeso) o el % que el usuario eligio reducir (``reduce_positions_pct``); nunca mas.
     """
-    steps = cfg.trim_limit_steps_pct
+    anchored = cfg.trim_ladder_anchor == "entry" and entry is not None and entry > 0.0
+    steps = cfg.trim_entry_steps_pct if anchored else cfg.trim_limit_steps_pct
     overweight = weight > cfg.max_weight_hold_pct
     fraction = _trim_fraction(ticker, weight, overweight, cfg)
     if not steps or weight <= 0.0 or fraction <= 0.0:
         return []
-    return [
-        {"step_pct": step, "price": price * (1.0 + step / 100.0), "fraction": fraction / len(steps)} for step in steps
-    ]
+    floor = price * (1.0 + cfg.trim_min_above_price_pct / 100.0)
+    legs: list[dict[str, float]] = []
+    for step in steps:
+        level = max(float(entry) * (1.0 + step / 100.0), floor) if anchored and entry else price * (1.0 + step / 100.0)
+        vs_entry = (level / entry - 1.0) * 100.0 if entry and entry > 0.0 else float("nan")
+        legs.append({"step_pct": step, "price": level, "fraction": fraction / len(steps), "vs_entry_pct": vs_entry})
+    return legs
 
 
 def opportunistic_trims(

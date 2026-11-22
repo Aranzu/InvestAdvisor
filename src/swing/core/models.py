@@ -171,6 +171,11 @@ class V11Config(StrictModel):
     # Posiciones que el usuario quiere reducir aunque no excedan el peso maximo: ticker -> % de la posicion que se vende con la escalera.
     reduce_positions_pct: dict[str, float] = Field(default_factory=dict)
     trim_limit_steps_pct: list[float] = Field(default_factory=list)
+    # Ancla de la escalera: ``price`` = % sobre el precio de hoy (``trim_limit_steps_pct``); ``entry`` = % sobre tu entrada media
+    # (``trim_entry_steps_pct``), sin bajar nunca de ``trim_min_above_price_pct`` sobre el precio de hoy.
+    trim_ladder_anchor: Literal["price", "entry"] = "price"
+    trim_entry_steps_pct: list[float] = Field(default_factory=lambda: [-5.0, 0.0, 5.0])
+    trim_min_above_price_pct: float = Field(default=1.0, ge=0.0, le=100.0)
     opportunistic_trim_monthly_pct: float | None = Field(default=None, gt=0.0, le=100.0)
     # Presupuesto de perdida en estres: peso del factor x golpe + resto x golpe (``None`` = apagado).
     max_stress_loss_pct: float | None = Field(default=None, gt=0.0, le=100.0)

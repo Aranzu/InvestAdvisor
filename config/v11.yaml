@@ -32,6 +32,12 @@ opportunistic_trim_monthly_pct: 2
 # Escalera opcional de ordenes limite de venta que cubre un rebote violento sin esperar el cierre: el exceso de peso sobre el maximo
 # se reparte en tramos iguales a estos % sobre el precio de hoy. Vende solo el exceso, nunca la posicion entera (sin take profit).
 trim_limit_steps_pct: [8, 15, 25]
+# Ancla de la escalera: `entry` = cerca de tu precio de entrada media (-5 %, 0 %, +5 %; no vendes con perdida mayor a 5 %); `price` = sobre
+# el precio de hoy (+8/+15/+25 %). Un tramo nunca queda por debajo de `trim_min_above_price_pct` sobre el precio de hoy. Con `entry`, las
+# posiciones muy bajo su entrada (SNDK, MU, NVDA) necesitan un rebote enorme y su tramo puede tardar mucho o no ejecutarse.
+trim_ladder_anchor: entry
+trim_entry_steps_pct: [-5, 0, 5]
+trim_min_above_price_pct: 1
 # Posiciones que quieres reducir aunque no excedan el peso maximo (decision tuya, JUICIO): % de la posicion que vende la escalera, en
 # tramos iguales. Todas son del factor IA (47,8 % contra un tope de 30 %). Ajusta los porcentajes o quita un ticker para cancelarlo.
 reduce_positions_pct: {SNDK: 33, MU: 33, ASML: 33, AMAT: 33}

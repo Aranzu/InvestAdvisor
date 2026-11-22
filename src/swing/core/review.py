@@ -369,6 +369,18 @@ def purchase_deviations(
     return lines
 
 
+def _ladder_pct(level: float, price: object) -> str:
+    if isinstance(price, (int, float)) and price > 0:
+        return f"{(level / float(price) - 1.0) * 100.0:+.1f} %"
+    return "-"
+
+
+def _ladder_pct_value(value: object) -> str:
+    if isinstance(value, (int, float)) and value == value:
+        return f"{float(value):+.1f} %"
+    return "-"
+
+
 def render_review(
     report: StatsReport,
     orders: Sequence[Order],
@@ -552,7 +564,8 @@ def render_review(
         for number, leg in enumerate(ladder, start=1):
             shares = f"{float(raw) * float(leg['fraction']):.2f}" if isinstance(raw, (int, float)) else "-"
             ladder_rows.append(
-                f"| {item.get('ticker')} | {number} | {shares} | {float(leg['price']):,.2f} | +{float(leg['step_pct']):g} % | "
+                f"| {item.get('ticker')} | {number} | {shares} | {float(leg['price']):,.2f} | "
+                f"{_ladder_pct(float(leg['price']), item.get('price'))} | {_ladder_pct_value(leg.get('vs_entry_pct'))} | "
                 f"{float(item.get('trim_after_pct') or 0.0):.1f} % | {item.get('trim_reason') or '-'} |"
             )
     plan = summary.get("contribution")
@@ -580,8 +593,8 @@ def render_review(
             "**Escalera opcional de ordenes limite de venta** (cubre un rebote violento; vende solo el exceso de peso o el % que elegiste "
             "reducir, nunca la posicion entera; recalculala en cada review y cancela las ordenes anteriores):",
             "",
-            "| Posicion | Tramo | Acciones | Precio limite | Sobre hoy | Peso tras vender todo | Motivo |",
-            "|---|---:|---:|---:|---:|---:|---|",
+            "| Posicion | Tramo | Acciones | Precio limite | Sobre hoy | Vs tu entrada | Peso tras vender todo | Motivo |",
+            "|---|---:|---:|---:|---:|---:|---:|---|",
             *ladder_rows,
             "",
         ]

@@ -600,6 +600,7 @@ def test_convergencia_con_aporte_regular_y_recortes() -> None:
 def test_escalera_de_ordenes_limite_cubre_solo_el_exceso() -> None:
     shipped = load_v11()
     assert shipped is not None
+    shipped = shipped.model_copy(update={"trim_ladder_anchor": "price"})
     out = _run(shipped, [_pos("AAA", 100.0, 100.0, weight=14.0)])
     ladder = out["positions"][0]["trim_ladder"]
     assert [leg["step_pct"] for leg in ladder] == [8, 15, 25]
@@ -614,7 +615,7 @@ def test_escalera_de_ordenes_limite_cubre_solo_el_exceso() -> None:
 def test_reduccion_elegida_por_el_usuario_usa_la_escalera_sin_exceso_de_peso() -> None:
     shipped = load_v11()
     assert shipped is not None
-    cfg = shipped.model_copy(update={"reduce_positions_pct": {"AAA": 33.0}})
+    cfg = shipped.model_copy(update={"reduce_positions_pct": {"AAA": 33.0}, "trim_ladder_anchor": "price"})
     out = _run(cfg, [_pos("AAA", 100.0, 100.0, weight=5.0), _pos("BBB", 100.0, 100.0, weight=5.0)])
     aaa, bbb = out["positions"]
     assert aaa["trim_reason"] == "reduccion elegida" and v11.STATUS_OVERWEIGHT not in aaa["flags"]
@@ -648,3 +649,32 @@ def test_estancamiento_pide_veredicto_sin_vender() -> None:
     from swing.core.review import build_orders
 
     assert build_orders(out["positions"], []) == []  # estancada no genera ordenes de venta
+
+
+def test_escalera_anclada_a_la_entrada_queda_cerca_de_tu_precio() -> None:
+    shipped = load_v11()
+    assert shipped is not None
+    assert shipped.trim_ladder_anchor == "entry" and shipped.trim_entry_steps_pct == [-5, 0, 5]
+    cfg = shipped.model_copy(update={"reduce_positions_pct": {"AAA": 33.0, "BBB": 33.0, "CCC": 33.0}})
+    # AAA: bajo su entrada (precio 60, entrada 100); BBB: sobre su entrada (precio 120, entrada 100); CCC: cerca (precio 99).
+    rows = [
+        _pos("AAA", 60.0, 100.0, weight=5.0),
+        _pos("BBB", 120.0, 100.0, weight=5.0),
+        _pos("CCC", 99.0, 100.0, weight=5.0),
+    ]
+    out = _run(cfg, rows)
+    legs = {r["ticker"]: r["trim_ladder"] for r in out["positions"]}
+    assert [round(leg["price"], 2) for leg in legs["AAA"]] == [
+        95.0,
+        100.0,
+        105.0,
+    ]  # cerca de tu entrada (aunque este lejos)
+    assert [round(leg["vs_entry_pct"], 1) for leg in legs["AAA"]] == [-5.0, 0.0, 5.0]
+    # Nunca por debajo del precio de hoy mas el piso: BBB ya esta sobre su entrada.
+    assert all(leg["price"] >= 120.0 * 1.01 - 1e-9 for leg in legs["BBB"])
+    assert [round(leg["price"], 2) for leg in legs["CCC"]] == [
+        99.99,
+        100.0,
+        105.0,
+    ]  # el primero sube al piso: 99 x 1,01
+    assert sum(leg["fraction"] for leg in legs["AAA"]) == pytest.approx(0.33)
