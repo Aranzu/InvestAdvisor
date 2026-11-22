@@ -64,7 +64,8 @@ lleva la cartera a su estructura objetivo en ~16-18 meses en vez de ~3 anos (`do
 **Escalera opcional de ordenes limite (cubre un rebote violento):** para cada posicion sobre su peso maximo el review propone repartir el
 **exceso** (no la posicion) en tres ordenes limite. Por defecto van **ancladas a tu precio de entrada media** (-5 %, 0 % y +5 %, `trim_ladder_anchor: entry`),
 sin quedar nunca bajo el precio de hoy + 1 %; asi no vendes con una perdida mayor a 5 %, a cambio de que las posiciones muy bajo su entrada (SNDK, MU, NVDA)
-necesiten un rebote enorme y no se ejecuten por meses. El modo `price` las ancla al precio de hoy (+8 %, +15 % y +25 %, `trim_limit_steps_pct`). Vende solo
+necesiten un rebote enorme y no se ejecuten por meses. Algunas posiciones tienen escalones propios (`trim_entry_steps_overrides`: GROY +5/+12/+20 % y AMD +1/+10/+19 % sobre tu entrada) porque el
+consenso de analistas las ve mucho mas arriba y los escalones generales las venderian bajo el objetivo mas pesimista. El modo `price` las ancla al precio de hoy (+8 %, +15 % y +25 %, `trim_limit_steps_pct`). Vende solo
 lo que excede el peso de recorte, nunca la posicion entera (la estrategia sigue sin take profit), y se recalcula en cada review.
 Las posiciones que el usuario quiere reducir aunque no excedan el peso (`reduce_positions_pct`, p. ej. SNDK, MU, ASML y AMAT al 33 %, JUICIO)
 usan la misma escalera con ese porcentaje de la posicion.

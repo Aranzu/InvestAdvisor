@@ -38,6 +38,9 @@ trim_limit_steps_pct: [8, 15, 25]
 trim_ladder_anchor: entry
 trim_entry_steps_pct: [-5, 0, 5]
 trim_min_above_price_pct: 1
+# Escalones propios (% sobre tu entrada media) donde el consenso de analistas esta bien por encima: GROY y AMD venderian su exceso
+# bajo incluso el objetivo mas pesimista con los escalones generales.
+trim_entry_steps_overrides: {GROY: [5, 12, 20], AMD: [1, 10, 19]}
 # Posiciones que quieres reducir aunque no excedan el peso maximo (decision tuya, JUICIO): % de la posicion que vende la escalera, en
 # tramos iguales. Todas son del factor IA (47,8 % contra un tope de 30 %). Ajusta los porcentajes o quita un ticker para cancelarlo.
 reduce_positions_pct: {SNDK: 33, MU: 33, ASML: 33, AMAT: 33}

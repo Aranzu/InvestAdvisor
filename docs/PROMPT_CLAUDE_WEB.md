@@ -25,7 +25,7 @@ ordenes.
 | R1 | Riesgo por posicion al **abrir** (peso = riesgo / distancia al stop, maximo 8 %). En abiertas solo avisa | 1 % del patrimonio |
 | R2 | Stop duro | el menor entre 30 % y 5 x ATR14 bajo el ancla; solo sube |
 | R3 | Presupuesto de perdida en estres (peso por bloque x golpe: factor IA 50 %, resto de acciones 35 %, ETF amplio 35 %, oro 20 %, renta fija 3 %) | <= 30 % del patrimonio; sobre el tope: sin compras en el satelite y el aporte al defensivo y al nucleo, **sin ventas forzadas**. El riesgo abierto solo informa |
-| R4b | Peso maximo en mantencion | 10 % (recorte a 8 %): **no es orden**. El review sugiere (a) recortes oportunistas semanales (hasta 2 %/mes del valor del satelite, solo posiciones que cierran sobre su SMA20; sobrepeso primero y luego el factor IA si supera su tope) y (b) una **escalera opcional de ordenes limite del exceso** (no de la posicion) para cubrir un rebote violento, anclada por defecto a tu **precio de entrada** (-5 %, 0 % y +5 %, nunca bajo el precio de hoy + 1 %); el modo alternativo la ancla al precio de hoy (+8 %, +15 % y +25 %); incluye las posiciones que el usuario eligio reducir (`reduce_positions_pct`, hoy SNDK, MU, ASML y AMAT al 33 % de la posicion). Sin plazo |
+| R4b | Peso maximo en mantencion | 10 % (recorte a 8 %): **no es orden**. El review sugiere (a) recortes oportunistas semanales (hasta 2 %/mes del valor del satelite, solo posiciones que cierran sobre su SMA20; sobrepeso primero y luego el factor IA si supera su tope) y (b) una **escalera opcional de ordenes limite del exceso** (no de la posicion) para cubrir un rebote violento, anclada por defecto a tu **precio de entrada** (-5 %, 0 % y +5 %, nunca bajo el precio de hoy + 1 %); el modo alternativo la ancla al precio de hoy (+8 %, +15 % y +25 %); GROY y AMD tienen escalones propios (+5/+12/+20 % y +1/+10/+19 % sobre la entrada); incluye las posiciones que el usuario eligio reducir (`reduce_positions_pct`, hoy SNDK, MU, ASML y AMAT al 33 % de la posicion). Sin plazo |
 | R5 | Posiciones | <= 12 (sobre el tope: sin posiciones nuevas) |
 | R6 | Caja objetivo | 10 %, **blanda** (solo informa) |
 | R7 | Tema o sector | <= 25 %: bloquea compras, sin ventas |
@@ -110,7 +110,7 @@ Investiga **todas** las posiciones (al menos 1 consulta de noticias y su proximo
    conviccion) | Precio | SL (stop duro del Panel v11) | Dist. SL | TP (proteccion) | Peso | vs entrada | Resultados.
    La estrategia **no tiene take profit fijo**: TP = precio desde el que el trailing Chandelier de 5 x ATR
    empieza a subir el stop (desde +1R sobre tu entrada, con R = ancla x distancia del stop); si el panel dice
-   trailing, dilo. Luego, por ticker,
+   trailing, dilo. Luego una **tabla consolidada** (una fila por posicion: precio, entrada media, vs entrada, peso, SL, objetivo medio y potencial de analistas, N de analistas, estados y escalera de venta) y, por ticker,
    **Argumento** (tesis, cifras, mejor argumento contrario) y **Catalizadores** (proximos eventos con fecha).
 4. **Conclusion y proximos pasos:** conclusion en 2-3 lineas; ordenes por regla (R10: vender todas las acciones;
    recortes oportunistas y escalera de ordenes limite de R4b como sugerencia), perdida en estres, asignacion y convergencia,

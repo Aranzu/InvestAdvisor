@@ -381,6 +381,52 @@ def _ladder_pct_value(value: object) -> str:
     return "-"
 
 
+def _short_action(ticker: str, order: Order | None, notes: Notes) -> str:
+    """Accion en pocas palabras: ``MANTENER``, ``MANTENER, sin sumar``, ``SALIR``... (sin conviccion ni etiqueta)."""
+    if order is not None:
+        return str(order.action)
+    text = notes.recommendation(ticker) or "MANTENER"
+    return text.split("(")[0].split(".")[0].strip() or "MANTENER"
+
+
+def _consolidated_table(
+    v11_rows: Sequence[Mapping[str, Any]],
+    report: StatsReport,
+    notes: Notes,
+    by_order: Mapping[str, Order],
+) -> list[str]:
+    """Una fila por posicion con lo esencial: precio, entrada, peso, stop, consenso de analistas, estado y escalera."""
+    fields = {row.ticker: row.fields for row in report.rows}
+    contexts = {row.ticker: row.context for row in report.rows}
+    lines = [
+        "### Tabla consolidada de posiciones",
+        "",
+        "Objetivo y analistas: consenso de Yahoo (SECUNDARIA; con sesgo positivo y rezagado). Escalera: ordenes limite opcionales del "
+        "exceso o de lo que elegiste reducir (tramos 1 / 2 / 3).",
+        "",
+        "| Ticker | Accion | Precio | Entrada media | vs entrada | Peso | SL (dist.) | Objetivo medio (potencial) | Analistas | Estado | Escalera de venta (1 / 2 / 3) |",
+        "|---|---|---:|---:|---:|---:|---|---|---|---|---|",
+    ]
+    for row in v11_rows:
+        ticker = str(row.get("ticker"))
+        data, context = fields.get(ticker, {}), contexts.get(ticker, {})
+        target, upside = data.get("target_price"), data.get("target_upside_pct")
+        target_cell = f"{_num(target)} ({_signed(upside)})" if isinstance(target, (int, float)) else "-"
+        count, consensus = data.get("analyst_count"), data.get("recommendation_key")
+        analysts = f"{int(count)} - {consensus}" if isinstance(count, (int, float)) and consensus else "-"
+        flags = ", ".join(str(flag) for flag in row.get("flags") or []) or "OK"
+        ladder = [leg for leg in (row.get("trim_ladder") or []) if isinstance(leg, Mapping)]
+        ladder_cell = " / ".join(f"{float(leg['price']):,.2f}" for leg in ladder) if ladder else "-"
+        lines.append(
+            f"| {ticker} | {_short_action(ticker, by_order.get(ticker), notes)} | {_num(row.get('price'))} | "
+            f"{_num(row.get('entry') or context.get('entry_usd'))} | {_signed(row.get('ret_entry_pct'))} | "
+            f"{_pct(row.get('weight_equity_pct'))} | {_num(row.get('hard_stop'))} ({_signed(row.get('stop_dist_pct'))}) | "
+            f"{target_cell} | {analysts} | {flags} | {ladder_cell} |"
+        )
+    lines.append("")
+    return lines
+
+
 def render_review(
     report: StatsReport,
     orders: Sequence[Order],
@@ -457,6 +503,7 @@ def render_review(
             f"{_pct(row.get('weight_equity_pct'))} | {_signed(row.get('ret_entry_pct'))} | {earnings} |"
         )
     lines.append("")
+    lines += _consolidated_table(v11_rows, report, notes, by_order)
     for row in v11_rows:
         ticker = str(row.get("ticker"))
         order = by_order.get(ticker)

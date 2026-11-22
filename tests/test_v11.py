@@ -678,3 +678,14 @@ def test_escalera_anclada_a_la_entrada_queda_cerca_de_tu_precio() -> None:
         105.0,
     ]  # el primero sube al piso: 99 x 1,01
     assert sum(leg["fraction"] for leg in legs["AAA"]) == pytest.approx(0.33)
+
+
+def test_escalera_con_escalones_propios_por_ticker() -> None:
+    shipped = load_v11()
+    assert shipped is not None
+    assert shipped.trim_entry_steps_overrides == {"GROY": [5, 12, 20], "AMD": [1, 10, 19]}
+    cfg = shipped.model_copy(update={"reduce_positions_pct": {"AAA": 33.0, "GROY": 33.0}})
+    out = _run(cfg, [_pos("AAA", 60.0, 100.0, weight=5.0), _pos("GROY", 2.54, 2.95, weight=5.0)])
+    legs = {r["ticker"]: r["trim_ladder"] for r in out["positions"]}
+    assert [round(leg["price"], 2) for leg in legs["AAA"]] == [95.0, 100.0, 105.0]  # escalones generales
+    assert [round(leg["price"], 2) for leg in legs["GROY"]] == [3.10, 3.30, 3.54]  # escalones propios (+5, +12, +20 %)
