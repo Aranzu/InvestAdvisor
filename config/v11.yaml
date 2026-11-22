@@ -94,11 +94,11 @@ stress_bond_shock_pct: 3
 #  - oro: iShares Physical Gold ETC (EGLN.UK), Invesco Physical Gold ETC (SGLD.UK), WisdomTree Physical Gold (GBSE.IT),
 #    SPDR Gold MiniShares (GLDM, cotiza en USD en EE. UU.). Los ETC tienen riesgo de credito del emisor.
 #  - renta fija: iShares USD Treasury 7-10 anos (CBU0.UK), iShares Core Global Aggregate (AGGU.UK), Treasury 20+ (DTLA.UK).
-#    Una letra corta (tipo IB01/SGOV) no aparecio en XTB: sin confirmar.
+#    Letra corta del Tesoro: iShares $ Treasury Bond 0-1yr UCITS acumulativo (IB01.UK, ficha en XTB; el mas parecido a caja con rendimiento).
 # Los tickers .UK/.DE/.IT no tienen mapeo a Yahoo: el valor entra por el export, pero sin precio ni stop (no los necesitan).
 core_tickers: [CSPX.UK, VUSA.UK, SPXS.UK, P500.DE]
 gold_tickers: [EGLN.UK, SGLD.UK, GBSE.IT, GLDM]
-bond_tickers: [CBU0.UK, AGGU.UK, DTLA.UK]
+bond_tickers: [IB01.UK, CBU0.UK, AGGU.UK, DTLA.UK]
 # Objetivos de asignacion (% del patrimonio). Se alcanzan con los aportes, sin vender el satelite.
 core_target_pct: 35
 # Bolsillo libre: compras fuera de las reglas (sin screen o con bloqueos) hasta este % del patrimonio acumulado no se marcan como

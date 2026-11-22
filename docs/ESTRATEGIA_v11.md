@@ -144,7 +144,7 @@ construccion sin crear expectativa. No hay evidencia propia de que la estrategia
 ## Pendientes
 0. **Nucleo y defensivo (ya en el motor):** objetivo 35 % de ETF amplio y 20 % de oro y renta fija (`core_tickers`, `gold_tickers`,
    `bond_tickers` en `config/v11.yaml`; sin stop ni peso maximo). Pendiente: comprar los instrumentos y verificar su ticker exacto y su
-   moneda en XTB, una letra corta (no aparecio) y la cobertura de USD/CLP.
+   moneda en XTB, y la cobertura de USD/CLP. La letra corta existe en XTB: iShares $ Treasury Bond 0-1yr (IB01.UK).
 1. Backtest con puerta de validacion (expectativa neta, intervalo de confianza, profit factor, SQN). **Hecho el de salidas**
    (`swing backtest-exits`, ~63.000 entradas pareadas del S&P 500, 2009-2026; ver el ultimo `output/backtest_salidas_*.md`).
    Hecho tambien el de **cartera** (`swing validar`, ver `docs/BACKTEST_CARTERA.md`): sin F-Score ni 2008. Pendiente la
