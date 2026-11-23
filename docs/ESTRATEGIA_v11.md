@@ -70,6 +70,11 @@ lo que excede el peso de recorte, nunca la posicion entera (la estrategia sigue 
 Las posiciones que el usuario quiere reducir aunque no excedan el peso (`reduce_positions_pct`, p. ej. SNDK, MU, ASML y AMAT al 33 %, JUICIO)
 usan la misma escalera con ese porcentaje de la posicion.
 
+**Take profit sugerido (no es regla):** la estrategia no tiene take profit fijo, pero el review propone un precio por posicion para revisar cerrar lo que quede:
+el **menor** entre tu entrada media + 10 % y el precio de hoy + 25 %, nunca menos que hoy + 5 % (`take_profit_margin_pct`,
+`take_profit_max_above_price_pct`, `take_profit_min_above_price_pct`). Cerca de tu entrada manda la entrada + 10 %; si la posicion esta muy bajo su entrada
+manda un rebote realista de +25 % (que puede quedar bajo tu entrada).
+
 ## Capa 3. Salidas
 - **Stop duro:** R2; solo sube.
 - **Trailing Chandelier (proteccion de ganancias):** desde **+1R sobre tu entrada real** (no desde el ancla de

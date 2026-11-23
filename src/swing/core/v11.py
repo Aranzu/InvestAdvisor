@@ -329,6 +329,7 @@ def evaluate(
                 "max_open_weight_pct": max_open_weight,
                 "value_clp": value_clp,
                 "held_sessions": held_sessions,
+                "take_profit": _take_profit(price, entry, cfg),
                 "trim_mode": "order" if cfg.overweight_orders else "suggest",
                 "above_sma20": (_num(item.get("price_vs_sma20_pct")) or 0.0) > 0.0
                 if item.get("price_vs_sma20_pct") is not None
@@ -740,6 +741,19 @@ def convergence_line(plan: Mapping[str, Any] | None) -> str:
     if plan.get("with_trims"):
         text += f"; con recortes de {trim:,.0f} CLP/mes: {fmt(plan.get('with_trims'))}"
     return text + "."
+
+
+def _take_profit(price: float, entry: float | None, cfg: V11Config) -> float | None:
+    """Take profit sugerido: el menor entre ``entrada x (1 + margen)`` y ``precio x (1 + tope sobre hoy)``, minimo ``precio x (1 + piso)``.
+
+    Sin entrada usa solo el tope sobre el precio de hoy. ``None`` si el TP esta apagado.
+    """
+    margin = cfg.take_profit_margin_pct
+    if margin is None or price <= 0.0:
+        return None
+    cap = price * (1.0 + cfg.take_profit_max_above_price_pct / 100.0)
+    level = min(entry * (1.0 + margin / 100.0), cap) if entry is not None and entry > 0.0 else cap
+    return max(level, price * (1.0 + cfg.take_profit_min_above_price_pct / 100.0))
 
 
 def _first_entry_date(value: Any) -> dt.date | None:

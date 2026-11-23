@@ -401,11 +401,12 @@ def _consolidated_table(
     lines = [
         "### Tabla consolidada de posiciones",
         "",
-        "Objetivo y analistas: consenso de Yahoo (SECUNDARIA; con sesgo positivo y rezagado). Escalera: ordenes limite opcionales del "
-        "exceso o de lo que elegiste reducir (tramos 1 / 2 / 3).",
+        "Objetivo y analistas: consenso de Yahoo (SECUNDARIA; con sesgo positivo y rezagado). **TP sugerido** = el menor entre tu entrada + 10 % "
+        "y el precio de hoy + 25 % (minimo hoy + 5 %): una sugerencia realista para revisar cerrar lo que quede tras la escalera, **no una regla** (la "
+        "estrategia no tiene take profit fijo y el Chandelier sigue protegiendo). Escalera: ordenes limite opcionales del exceso o de lo que elegiste reducir (tramos 1 / 2 / 3).",
         "",
-        "| Ticker | Accion | Precio | Entrada media | vs entrada | Peso | SL (dist.) | Objetivo medio (potencial) | Analistas | Estado | Escalera de venta (1 / 2 / 3) |",
-        "|---|---|---:|---:|---:|---:|---|---|---|---|---|",
+        "| Ticker | Accion | Precio | Entrada media | vs entrada | Peso | SL (dist.) | Objetivo medio (potencial) | TP sugerido | Analistas | Estado | Escalera de venta (1 / 2 / 3) |",
+        "|---|---|---:|---:|---:|---:|---|---|---|---|---|---|",
     ]
     for row in v11_rows:
         ticker = str(row.get("ticker"))
@@ -417,11 +418,23 @@ def _consolidated_table(
         flags = ", ".join(str(flag) for flag in row.get("flags") or []) or "OK"
         ladder = [leg for leg in (row.get("trim_ladder") or []) if isinstance(leg, Mapping)]
         ladder_cell = " / ".join(f"{float(leg['price']):,.2f}" for leg in ladder) if ladder else "-"
+        tp = row.get("take_profit")
+        price_now = row.get("price")
+        entry_now = row.get("entry") or context.get("entry_usd")
+        if isinstance(tp, (int, float)) and isinstance(price_now, (int, float)) and price_now > 0:
+            vs_entry = (
+                f", {_signed((float(tp) / float(entry_now) - 1.0) * 100.0)} vs entrada"
+                if isinstance(entry_now, (int, float)) and entry_now > 0
+                else ""
+            )
+            tp_cell = f"{_num(tp)} ({_signed((float(tp) / float(price_now) - 1.0) * 100.0)} hoy{vs_entry})"
+        else:
+            tp_cell = "-"
         lines.append(
             f"| {ticker} | {_short_action(ticker, by_order.get(ticker), notes)} | {_num(row.get('price'))} | "
             f"{_num(row.get('entry') or context.get('entry_usd'))} | {_signed(row.get('ret_entry_pct'))} | "
             f"{_pct(row.get('weight_equity_pct'))} | {_num(row.get('hard_stop'))} ({_signed(row.get('stop_dist_pct'))}) | "
-            f"{target_cell} | {analysts} | {flags} | {ladder_cell} |"
+            f"{target_cell} | {tp_cell} | {analysts} | {flags} | {ladder_cell} |"
         )
     lines.append("")
     return lines

@@ -682,6 +682,7 @@ def _v11_inputs(rows: Sequence[PositionStats]) -> list[dict[str, object]]:
                         "avg_down_lot_price",
                         "price_vs_sma20_pct",
                         "first_entry",
+                        "target_price",
                     )
                 },
             }

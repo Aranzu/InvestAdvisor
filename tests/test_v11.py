@@ -689,3 +689,19 @@ def test_escalera_con_escalones_propios_por_ticker() -> None:
     legs = {r["ticker"]: r["trim_ladder"] for r in out["positions"]}
     assert [round(leg["price"], 2) for leg in legs["AAA"]] == [95.0, 100.0, 105.0]  # escalones generales
     assert [round(leg["price"], 2) for leg in legs["GROY"]] == [3.10, 3.30, 3.54]  # escalones propios (+5, +12, +20 %)
+
+
+def test_take_profit_sugerido_realista_sobre_precio_y_entrada() -> None:
+    shipped = load_v11()
+    assert shipped is not None
+    assert shipped.take_profit_margin_pct == 10 and shipped.take_profit_max_above_price_pct == 25
+    rows = [
+        _pos("CERCA", 98.0, 100.0),  # cerca de su entrada: manda entrada + 10 % = 110 (+12,2 % hoy)
+        _pos("LEJOS", 60.0, 100.0),  # muy bajo su entrada: manda hoy + 25 % = 75 (bajo la entrada)
+        _pos("GANA", 130.0, 100.0),  # ya gana: entrada + 10 % = 110 queda bajo hoy; el piso sube a hoy + 5 % = 136,5
+    ]
+    out = _run(shipped, rows)
+    tp = {r["ticker"]: r["take_profit"] for r in out["positions"]}
+    assert tp["CERCA"] == pytest.approx(110.0)
+    assert tp["LEJOS"] == pytest.approx(75.0)
+    assert tp["GANA"] == pytest.approx(136.5)

@@ -38,6 +38,12 @@ trim_limit_steps_pct: [8, 15, 25]
 trim_ladder_anchor: entry
 trim_entry_steps_pct: [-5, 0, 5]
 trim_min_above_price_pct: 1
+# Take profit sugerido por posicion (sugerencia, no regla; la estrategia sigue sin TP fijo y el Chandelier sigue protegiendo): el MENOR entre
+# tu entrada media + 10 % y el precio de hoy + 25 %, y nunca menos que hoy + 5 %. Sobre tu entrada si esta cerca; si la posicion esta muy bajo
+# su entrada, manda el +25 % sobre hoy (un rebote realista; puede quedar bajo tu entrada). Es el precio donde revisar cerrar lo que quede.
+take_profit_margin_pct: 10
+take_profit_max_above_price_pct: 25
+take_profit_min_above_price_pct: 5
 # Escalones propios (% sobre tu entrada media) donde el consenso de analistas esta bien por encima: GROY y AMD venderian su exceso
 # bajo incluso el objetivo mas pesimista con los escalones generales.
 trim_entry_steps_overrides: {GROY: [5, 12, 20], AMD: [1, 10, 19]}

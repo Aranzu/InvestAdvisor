@@ -110,7 +110,7 @@ Investiga **todas** las posiciones (al menos 1 consulta de noticias y su proximo
    conviccion) | Precio | SL (stop duro del Panel v11) | Dist. SL | TP (proteccion) | Peso | vs entrada | Resultados.
    La estrategia **no tiene take profit fijo**: TP = precio desde el que el trailing Chandelier de 5 x ATR
    empieza a subir el stop (desde +1R sobre tu entrada, con R = ancla x distancia del stop); si el panel dice
-   trailing, dilo. Luego una **tabla consolidada** (una fila por posicion: precio, entrada media, vs entrada, peso, SL, objetivo medio y potencial de analistas, N de analistas, estados y escalera de venta) y, por ticker,
+   trailing, dilo. Luego una **tabla consolidada** (una fila por posicion: precio, entrada media, vs entrada, peso, SL, objetivo medio y potencial de analistas, TP sugerido = el menor entre la entrada + 10 % y hoy + 25 %, con minimo hoy + 5 % (no es regla), N de analistas, estados y escalera de venta) y, por ticker,
    **Argumento** (tesis, cifras, mejor argumento contrario) y **Catalizadores** (proximos eventos con fecha).
 4. **Conclusion y proximos pasos:** conclusion en 2-3 lineas; ordenes por regla (R10: vender todas las acciones;
    recortes oportunistas y escalera de ordenes limite de R4b como sugerencia), perdida en estres, asignacion y convergencia,
