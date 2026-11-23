@@ -744,16 +744,15 @@ def convergence_line(plan: Mapping[str, Any] | None) -> str:
 
 
 def _take_profit(price: float, entry: float | None, cfg: V11Config) -> float | None:
-    """Take profit sugerido: el menor entre ``entrada x (1 + margen)`` y ``precio x (1 + tope sobre hoy)``, minimo ``precio x (1 + piso)``.
+    """Take profit sugerido: ``entrada x (1 + margen)``, minimo ``precio x (1 + piso)``; siempre sobre tu entrada.
 
-    Sin entrada usa solo el tope sobre el precio de hoy. ``None`` si el TP esta apagado.
+    Sin entrada usa solo el piso sobre el precio de hoy. ``None`` si el TP esta apagado.
     """
     margin = cfg.take_profit_margin_pct
     if margin is None or price <= 0.0:
         return None
-    cap = price * (1.0 + cfg.take_profit_max_above_price_pct / 100.0)
-    level = min(entry * (1.0 + margin / 100.0), cap) if entry is not None and entry > 0.0 else cap
-    return max(level, price * (1.0 + cfg.take_profit_min_above_price_pct / 100.0))
+    base = entry * (1.0 + margin / 100.0) if entry is not None and entry > 0.0 else price
+    return max(base, price * (1.0 + cfg.take_profit_min_above_price_pct / 100.0))
 
 
 def _first_entry_date(value: Any) -> dt.date | None:

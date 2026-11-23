@@ -401,8 +401,8 @@ def _consolidated_table(
     lines = [
         "### Tabla consolidada de posiciones",
         "",
-        "Objetivo y analistas: consenso de Yahoo (SECUNDARIA; con sesgo positivo y rezagado). **TP sugerido** = el menor entre tu entrada + 10 % "
-        "y el precio de hoy + 25 % (minimo hoy + 5 %): una sugerencia realista para revisar cerrar lo que quede tras la escalera, **no una regla** (la "
+        "Objetivo y analistas: consenso de Yahoo (SECUNDARIA; con sesgo positivo y rezagado). **TP sugerido** = tu entrada + 10 % (siempre sobre tu "
+        "entrada; minimo hoy + 5 %): una referencia para revisar cerrar lo que quede, **no una regla** (la "
         "estrategia no tiene take profit fijo y el Chandelier sigue protegiendo). Escalera: ordenes limite opcionales del exceso o de lo que elegiste reducir (tramos 1 / 2 / 3).",
         "",
         "| Ticker | Accion | Precio | Entrada media | vs entrada | Peso | SL (dist.) | Objetivo medio (potencial) | TP sugerido | Analistas | Estado | Escalera de venta (1 / 2 / 3) |",

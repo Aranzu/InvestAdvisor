@@ -32,24 +32,23 @@ opportunistic_trim_monthly_pct: 2
 # Escalera opcional de ordenes limite de venta que cubre un rebote violento sin esperar el cierre: el exceso de peso sobre el maximo
 # se reparte en tramos iguales a estos % sobre el precio de hoy. Vende solo el exceso, nunca la posicion entera (sin take profit).
 trim_limit_steps_pct: [8, 15, 25]
-# Ancla de la escalera: `entry` = cerca de tu precio de entrada media (-5 %, 0 %, +5 %; no vendes con perdida mayor a 5 %); `price` = sobre
+# Ancla de la escalera: `entry` = desde tu precio de entrada media hacia arriba (0 %, +5 %, +10 %: no vendes con perdida); `price` = sobre
 # el precio de hoy (+8/+15/+25 %). Un tramo nunca queda por debajo de `trim_min_above_price_pct` sobre el precio de hoy. Con `entry`, las
 # posiciones muy bajo su entrada (SNDK, MU, NVDA) necesitan un rebote enorme y su tramo puede tardar mucho o no ejecutarse.
 trim_ladder_anchor: entry
-trim_entry_steps_pct: [-5, 0, 5]
+trim_entry_steps_pct: [0, 5, 10]
 trim_min_above_price_pct: 1
-# Take profit sugerido por posicion (sugerencia, no regla; la estrategia sigue sin TP fijo y el Chandelier sigue protegiendo): el MENOR entre
-# tu entrada media + 10 % y el precio de hoy + 25 %, y nunca menos que hoy + 5 %. Sobre tu entrada si esta cerca; si la posicion esta muy bajo
-# su entrada, manda el +25 % sobre hoy (un rebote realista; puede quedar bajo tu entrada). Es el precio donde revisar cerrar lo que quede.
+# Take profit sugerido por posicion (sugerencia, no regla; la estrategia sigue sin TP fijo y el Chandelier sigue protegiendo): tu entrada
+# media + 10 %, siempre sobre tu entrada, y nunca menos que hoy + 5 %. Es el precio donde revisar cerrar lo que quede.
 take_profit_margin_pct: 10
-take_profit_max_above_price_pct: 25
 take_profit_min_above_price_pct: 5
 # Escalones propios (% sobre tu entrada media) donde el consenso de analistas esta bien por encima: GROY y AMD venderian su exceso
 # bajo incluso el objetivo mas pesimista con los escalones generales.
-trim_entry_steps_overrides: {GROY: [5, 12, 20], AMD: [1, 10, 19]}
+trim_entry_steps_overrides: {}
 # Posiciones que quieres reducir aunque no excedan el peso maximo (decision tuya, JUICIO): % de la posicion que vende la escalera, en
-# tramos iguales. Todas son del factor IA (47,8 % contra un tope de 30 %). Ajusta los porcentajes o quita un ticker para cancelarlo.
-reduce_positions_pct: {SNDK: 33, MU: 33, ASML: 33, AMAT: 33}
+# tramos iguales. Plan de concentracion IA (2026-11-23): dejar las mejores del factor (AVGO, ASML, MU, SNDK y NVDA reducida al peso maximo)
+# y vender el resto (AMD, AMAT y SPCX) en la escalera, siempre desde tu entrada hacia arriba. Ranking en docs/ESTRATEGIA_v11.md.
+reduce_positions_pct: {AMD: 100, AMAT: 100, SPCX: 100}
 # R6: caja objetivo, blanda (solo informa).
 cash_target_pct: 10
 # R8: modo defensivo por caida del patrimonio ajustada por aportes.

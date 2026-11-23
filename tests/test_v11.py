@@ -654,7 +654,7 @@ def test_estancamiento_pide_veredicto_sin_vender() -> None:
 def test_escalera_anclada_a_la_entrada_queda_cerca_de_tu_precio() -> None:
     shipped = load_v11()
     assert shipped is not None
-    assert shipped.trim_ladder_anchor == "entry" and shipped.trim_entry_steps_pct == [-5, 0, 5]
+    assert shipped.trim_ladder_anchor == "entry" and shipped.trim_entry_steps_pct == [0, 5, 10]
     cfg = shipped.model_copy(update={"reduce_positions_pct": {"AAA": 33.0, "BBB": 33.0, "CCC": 33.0}})
     # AAA: bajo su entrada (precio 60, entrada 100); BBB: sobre su entrada (precio 120, entrada 100); CCC: cerca (precio 99).
     rows = [
@@ -664,44 +664,42 @@ def test_escalera_anclada_a_la_entrada_queda_cerca_de_tu_precio() -> None:
     ]
     out = _run(cfg, rows)
     legs = {r["ticker"]: r["trim_ladder"] for r in out["positions"]}
-    assert [round(leg["price"], 2) for leg in legs["AAA"]] == [
-        95.0,
-        100.0,
-        105.0,
-    ]  # cerca de tu entrada (aunque este lejos)
-    assert [round(leg["vs_entry_pct"], 1) for leg in legs["AAA"]] == [-5.0, 0.0, 5.0]
+    assert [round(leg["price"], 2) for leg in legs["AAA"]] == [100.0, 105.0, 110.0]  # desde tu entrada hacia arriba
+    assert [round(leg["vs_entry_pct"], 1) for leg in legs["AAA"]] == [0.0, 5.0, 10.0]
     # Nunca por debajo del precio de hoy mas el piso: BBB ya esta sobre su entrada.
     assert all(leg["price"] >= 120.0 * 1.01 - 1e-9 for leg in legs["BBB"])
     assert [round(leg["price"], 2) for leg in legs["CCC"]] == [
-        99.99,
         100.0,
         105.0,
-    ]  # el primero sube al piso: 99 x 1,01
+        110.0,
+    ]  # el primero ya queda sobre el piso (99 x 1,01)
     assert sum(leg["fraction"] for leg in legs["AAA"]) == pytest.approx(0.33)
 
 
 def test_escalera_con_escalones_propios_por_ticker() -> None:
     shipped = load_v11()
     assert shipped is not None
-    assert shipped.trim_entry_steps_overrides == {"GROY": [5, 12, 20], "AMD": [1, 10, 19]}
+    assert shipped.trim_entry_steps_overrides == {}
+    shipped = shipped.model_copy(update={"trim_entry_steps_overrides": {"GROY": [5, 12, 20]}})
     cfg = shipped.model_copy(update={"reduce_positions_pct": {"AAA": 33.0, "GROY": 33.0}})
     out = _run(cfg, [_pos("AAA", 60.0, 100.0, weight=5.0), _pos("GROY", 2.54, 2.95, weight=5.0)])
     legs = {r["ticker"]: r["trim_ladder"] for r in out["positions"]}
-    assert [round(leg["price"], 2) for leg in legs["AAA"]] == [95.0, 100.0, 105.0]  # escalones generales
+    assert [round(leg["price"], 2) for leg in legs["AAA"]] == [100.0, 105.0, 110.0]  # escalones generales
     assert [round(leg["price"], 2) for leg in legs["GROY"]] == [3.10, 3.30, 3.54]  # escalones propios (+5, +12, +20 %)
 
 
-def test_take_profit_sugerido_realista_sobre_precio_y_entrada() -> None:
+def test_take_profit_siempre_sobre_la_entrada() -> None:
     shipped = load_v11()
     assert shipped is not None
-    assert shipped.take_profit_margin_pct == 10 and shipped.take_profit_max_above_price_pct == 25
+    assert shipped.take_profit_margin_pct == 10 and shipped.take_profit_min_above_price_pct == 5
     rows = [
-        _pos("CERCA", 98.0, 100.0),  # cerca de su entrada: manda entrada + 10 % = 110 (+12,2 % hoy)
-        _pos("LEJOS", 60.0, 100.0),  # muy bajo su entrada: manda hoy + 25 % = 75 (bajo la entrada)
-        _pos("GANA", 130.0, 100.0),  # ya gana: entrada + 10 % = 110 queda bajo hoy; el piso sube a hoy + 5 % = 136,5
+        _pos("CERCA", 98.0, 100.0),  # entrada + 10 % = 110 (+12,2 % hoy)
+        _pos("LEJOS", 60.0, 100.0),  # muy bajo su entrada: el TP sigue sobre la entrada (110, +83 % hoy)
+        _pos("GANA", 130.0, 100.0),  # ya gana: entrada + 10 % queda bajo hoy; el piso sube a hoy + 5 % = 136,5
     ]
     out = _run(shipped, rows)
     tp = {r["ticker"]: r["take_profit"] for r in out["positions"]}
     assert tp["CERCA"] == pytest.approx(110.0)
-    assert tp["LEJOS"] == pytest.approx(75.0)
+    assert tp["LEJOS"] == pytest.approx(110.0)
     assert tp["GANA"] == pytest.approx(136.5)
+    assert all(tp[t] > 100.0 for t in tp)  # nunca bajo la entrada
