@@ -12,7 +12,7 @@ es asesoria financiera personalizada.
    si falta cobertura) -> entrega con enlaces. El usuario no debe tener que pedir "revisa lo pendiente".
    **Claude Code es el validador final**; no se usa ninguna API de IA externa.
 3. **`screen`** (compras) queda fuera de `review`: es lento y se pide aparte ("screen" o "busca compras"). Muestra el estado de la cartera
-   para comprar (bloqueos, regimen, asignacion, destino del aporte, instrumentos), y por candidato el stop y el peso maximo v11.
+   para comprar (bloqueos, regimen, asignacion, destino del aporte, instrumentos), y por candidato la **entrada sugerida** (orden limite: retroceso de 1 x ATR, sin bajar de la SMA50), el stop y el peso maximo v11.
    **`validar`** (offline, ~10 s) revisa los parametros: backtest de cartera y calibracion de los golpes de estres.
 4. El usuario no deberia ejecutar comandos sueltos; `swing review` en la terminal solo da el informe determinista.
 
@@ -21,7 +21,7 @@ es asesoria financiera personalizada.
   stop duro = min(30 %, 5xATR14) bajo el ancla; max. 12 posiciones; **presupuesto de perdida en estres <= 30 %** (golpes por
   bloque calibrados en `docs/CALIBRACION_ESTRES.md`); peso <= 10 %, tema <= 25 % y factor IA <= 30 %; caja objetivo 10 % (blanda);
   estructura objetivo: nucleo (ETF S&P 500) 35 %, satelite ~30 %, defensivo (oro y renta fija) 20 %, caja 10-15 %. Todo eso solo
-  bloquea compras o sugiere recortes oportunistas semanales (~2 %/mes del satelite, solo en rebotes sobre la SMA20, sin plazo) y una escalera opcional de ordenes limite del exceso (desde tu precio de entrada hacia arriba, +5/+10/+15 %; plan opcion B: vender AMAT y SPCX, reducir el exceso de NVDA, AMD y GROY a 8 % y dejar AVGO, ASML, MU y SNDK): **no hay ventas forzadas ni horizonte**. Se vende por
+  bloquea compras o sugiere recortes oportunistas semanales (~2 %/mes del satelite, solo en rebotes sobre la SMA20, sin plazo) y una escalera opcional de ordenes limite del exceso (desde tu precio de entrada hacia arriba, +5/+10/+15 %; plan opcion B: vender completas AMAT, SPCX, SNDK y MUX, reducir el exceso de NVDA, AMD y GROY a 8 % y dejar AVGO, ASML y MU): **no hay ventas forzadas ni horizonte**. Se vende por
   stop (R10) o por tesis rota con evidencia primaria.
 - **Capa 2, seleccion (`screen`):** F-Score de Piotroski >= 7, margen operativo > 0, FCF > 0, momentum 12-1 en el
   tercio superior; SPY bajo su SMA200: compras a **medio riesgo** (ya no se bloquean) y el aporte va a caja.

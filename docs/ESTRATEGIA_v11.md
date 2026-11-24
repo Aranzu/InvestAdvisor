@@ -51,7 +51,8 @@ previas a v11, el precio de la primera sesion v11 (se fija una sola vez y el sto
 - **Mercado:** SPY bajo su SMA200 ya **no bloquea** las compras: entran con la mitad del riesgo (`regime_mode: scale`). El
   backtest de cartera mostro que bloquear no ayuda al satelite (-3 puntos de retorno anual sin menor caida maxima) y
   que comprar a medio riesgo mejora el peor ano de 12 meses; la prueba no incluye 2008 y tiene sesgo de supervivencia.
-- Cada candidata lleva tesis en 2 lineas y que la invalida (la escribe Claude Code), stop duro, tamano y
+- Cada candidata lleva tesis en 2 lineas y que la invalida (la escribe Claude Code), **entrada sugerida** (orden limite a un retroceso de 1 x ATR bajo el cierre,
+  sin bajar de la SMA50 si esta bajo el cierre; el screen puntua valoracion, extension y potencial, no el momento de entrada), stop duro, tamano y
   earnings (sin reporte en <= 5 sesiones).
 
 ### Recortes oportunistas (reemplazan a la venta forzada por peso, factor y estres)

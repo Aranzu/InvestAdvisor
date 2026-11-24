@@ -237,3 +237,16 @@ def test_to_yahoo_symbol_mapea_los_etf_europeos_de_xtb() -> None:
     assert to_yahoo_symbol("P500.DE") == "P500.DE"
     assert to_yahoo_symbol("AAPL.US") == "AAPL"
     assert to_yahoo_symbol("BRK.B") == "BRK-B"
+
+
+def test_entrada_sugerida_del_screen_es_un_retroceso_acotado_por_la_sma50() -> None:
+    from swing.core.screen_report import suggested_entry
+
+    # Poco extendida: la SMA50 (395) manda sobre el retroceso de 1 ATR (409,4 x 0,978 = 400,4)? No: 400,4 > 395, manda el retroceso.
+    assert suggested_entry(409.4, 2.2, 395.0) == pytest.approx(409.4 * (1 - 0.022))
+    # La SMA50 esta mas cerca del cierre que 1 ATR: manda la SMA50 como soporte.
+    assert suggested_entry(100.0, 5.0, 98.0) == pytest.approx(98.0)
+    # Cierra bajo su SMA50 (soporte perdido): solo cuenta el retroceso de 1 ATR, siempre bajo el cierre.
+    assert suggested_entry(100.0, 2.0, 105.0) == pytest.approx(98.0)
+    # Sin SMA50 usa el retroceso de 1 ATR.
+    assert suggested_entry(100.0, 4.0, None) == pytest.approx(96.0)

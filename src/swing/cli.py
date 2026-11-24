@@ -1036,6 +1036,11 @@ def _run_screener(
         candidates_path=str(path),
         sizing=sizing,
         context=context,
+        sma50={
+            c.ticker: float(frames[c.ticker].sma50.iloc[-1])
+            for c in candidates
+            if c.ticker in frames and frames[c.ticker].sma50.iloc[-1] == frames[c.ticker].sma50.iloc[-1]
+        },
     )
     screen_md = md_out if md_out is not None else _screen_path(generated_at)
     screen_md.parent.mkdir(parents=True, exist_ok=True)

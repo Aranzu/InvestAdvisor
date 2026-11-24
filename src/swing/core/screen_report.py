@@ -61,6 +61,27 @@ def _earnings_cell(report: ScreenReport, ticker: str) -> str:
     return " / ".join(parts) if parts else "-"
 
 
+def suggested_entry(close: float, atr_pct: float, sma50: float | None) -> float:
+    """Precio limite de compra sugerido: un retroceso de 1 x ATR bajo el cierre, sin bajar de la SMA50 si esta bajo el cierre.
+
+    Si la SMA50 esta bajo el cierre y cerca (acciones poco extendidas), manda la SMA50 como soporte; si esta lejos, el retroceso de
+    1 ATR. Si la accion ya cierra bajo su SMA50 (soporte perdido), solo cuenta el retroceso de 1 ATR. Es una orden limite: puede no
+    ejecutarse si la accion no retrocede.
+    """
+    pullback = close * (1.0 - atr_pct / 100.0)
+    if sma50 is not None and 0.0 < sma50 < close:
+        return max(pullback, sma50)
+    return pullback
+
+
+def _entry_cell(report: ScreenReport, candidate: DiscoveredCandidate) -> str:
+    """``Entrada sugerida (distancia al cierre)``; ``-`` sin datos de ATR."""
+    if candidate.atr_pct <= 0.0 or candidate.close <= 0.0:
+        return "-"
+    entry = suggested_entry(candidate.close, candidate.atr_pct, report.sma50.get(candidate.ticker))
+    return f"{entry:,.2f} ({(entry / candidate.close - 1.0) * 100.0:+.1f} %)"
+
+
 def _sizing_cells(report: ScreenReport, atr_pct: object) -> str:
     """``Stop % | Peso max %`` segun v11: stop = min(tope, mult x ATR %); peso = riesgo x escala / stop, con tope."""
     sizing = report.sizing
@@ -169,9 +190,11 @@ def render_screen_report(report: ScreenReport) -> str:
         lines.append("")
         lines.append(
             "| # | Ticker | Tema | Score | Fund | Valor | Calidad | Crec | Proy | Upside | "
-            "Cobertura | Datos | RS % | Earnings | ADV MUSD | Precio | ATR % | Stop % | Peso max % |"
+            "Cobertura | Datos | RS % | Earnings | ADV MUSD | Precio | Entrada sugerida | ATR % | Stop % | Peso max % |"
         )
-        lines.append("|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|---:|---:|---:|---:|---:|")
+        lines.append(
+            "|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|---:|---:|---:|---:|---:|---:|"
+        )
         for index, candidate in enumerate(report.candidates, start=1):
             lines.append(
                 f"| {index} | {candidate.ticker} | {_cell(candidate.theme)} | "
@@ -181,13 +204,15 @@ def render_screen_report(report: ScreenReport) -> str:
                 f"{_pct(candidate.target_upside)} | {_pct(candidate.coverage, 0)} | "
                 f"{candidate.data_quality} | {candidate.rs_percentile:.1f} | "
                 f"{_earnings_cell(report, candidate.ticker)} | "
-                f"{_num(candidate.adv_usd / 1e6, 1)} | {_num(candidate.close)} | "
+                f"{_num(candidate.adv_usd / 1e6, 1)} | {_num(candidate.close)} | {_entry_cell(report, candidate)} | "
                 f"{_num(candidate.atr_pct, 1)} | {_sizing_cells(report, candidate.atr_pct)} |"
             )
         lines.append("")
         lines.append(
             "Score = mezcla del score fundamental y el percentil de fuerza relativa; "
-            "`Datos` distingue `ok` de `sin_datos`. Un `-` es 'sin dato', nunca cero."
+            "`Datos` distingue `ok` de `sin_datos`. Un `-` es 'sin dato', nunca cero. **Entrada sugerida** = orden limite de compra "
+            "a un retroceso de 1 x ATR bajo el cierre, sin bajar de la SMA50: puede no ejecutarse si la accion no retrocede; "
+            "el screen puntua la valoracion (PER), la extension sobre la SMA50 y el potencial de analistas, pero no el momento de entrada."
         )
         lines.append("")
     else:
@@ -308,7 +333,9 @@ class ScreenReport:
         candidates_path: str | None = None,
         sizing: Mapping[str, float] | None = None,
         context: Mapping[str, object] | None = None,
+        sma50: Mapping[str, float] | None = None,
     ) -> None:
+        self.sma50 = dict(sma50) if sma50 is not None else {}
         self.sizing = dict(sizing) if sizing is not None else None
         self.context = dict(context) if context is not None else None
         self.today = today
