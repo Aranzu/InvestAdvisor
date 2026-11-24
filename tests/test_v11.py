@@ -654,7 +654,7 @@ def test_estancamiento_pide_veredicto_sin_vender() -> None:
 def test_escalera_anclada_a_la_entrada_queda_cerca_de_tu_precio() -> None:
     shipped = load_v11()
     assert shipped is not None
-    assert shipped.trim_ladder_anchor == "entry" and shipped.trim_entry_steps_pct == [0, 5, 10]
+    assert shipped.trim_ladder_anchor == "entry" and shipped.trim_entry_steps_pct == [5, 10, 15]
     cfg = shipped.model_copy(update={"reduce_positions_pct": {"AAA": 33.0, "BBB": 33.0, "CCC": 33.0}})
     # AAA: bajo su entrada (precio 60, entrada 100); BBB: sobre su entrada (precio 120, entrada 100); CCC: cerca (precio 99).
     rows = [
@@ -664,15 +664,15 @@ def test_escalera_anclada_a_la_entrada_queda_cerca_de_tu_precio() -> None:
     ]
     out = _run(cfg, rows)
     legs = {r["ticker"]: r["trim_ladder"] for r in out["positions"]}
-    assert [round(leg["price"], 2) for leg in legs["AAA"]] == [100.0, 105.0, 110.0]  # desde tu entrada hacia arriba
-    assert [round(leg["vs_entry_pct"], 1) for leg in legs["AAA"]] == [0.0, 5.0, 10.0]
-    # Nunca por debajo del precio de hoy mas el piso: BBB ya esta sobre su entrada.
-    assert all(leg["price"] >= 120.0 * 1.01 - 1e-9 for leg in legs["BBB"])
-    assert [round(leg["price"], 2) for leg in legs["CCC"]] == [
-        100.0,
+    assert [round(leg["price"], 2) for leg in legs["AAA"]] == [
         105.0,
         110.0,
-    ]  # el primero ya queda sobre el piso (99 x 1,01)
+        115.0,
+    ]  # desde tu entrada +5 % hacia arriba
+    assert [round(leg["vs_entry_pct"], 1) for leg in legs["AAA"]] == [5.0, 10.0, 15.0]
+    # Nunca por debajo del precio de hoy mas el piso: BBB ya esta sobre su entrada.
+    assert all(leg["price"] >= 120.0 * 1.01 - 1e-9 for leg in legs["BBB"])
+    assert [round(leg["price"], 2) for leg in legs["CCC"]] == [105.0, 110.0, 115.0]  # ya sobre el piso (99 x 1,01)
     assert sum(leg["fraction"] for leg in legs["AAA"]) == pytest.approx(0.33)
 
 
@@ -684,7 +684,7 @@ def test_escalera_con_escalones_propios_por_ticker() -> None:
     cfg = shipped.model_copy(update={"reduce_positions_pct": {"AAA": 33.0, "GROY": 33.0}})
     out = _run(cfg, [_pos("AAA", 60.0, 100.0, weight=5.0), _pos("GROY", 2.54, 2.95, weight=5.0)])
     legs = {r["ticker"]: r["trim_ladder"] for r in out["positions"]}
-    assert [round(leg["price"], 2) for leg in legs["AAA"]] == [100.0, 105.0, 110.0]  # escalones generales
+    assert [round(leg["price"], 2) for leg in legs["AAA"]] == [105.0, 110.0, 115.0]  # escalones generales
     assert [round(leg["price"], 2) for leg in legs["GROY"]] == [3.10, 3.30, 3.54]  # escalones propios (+5, +12, +20 %)
 
 
@@ -708,8 +708,8 @@ def test_take_profit_siempre_sobre_la_entrada() -> None:
 def test_escalones_sobre_el_precio_de_hoy_para_posiciones_concretas() -> None:
     shipped = load_v11()
     assert shipped is not None
-    assert shipped.trim_price_steps_overrides == {"AMAT": [8, 15, 25], "SPCX": [3, 6, 10]}
-    assert set(shipped.reduce_positions_pct) == {"AMAT", "SPCX"}  # AMD solo reduce su exceso (opcion B)
+    assert shipped.trim_price_steps_overrides == {"AMAT": [5, 15, 25], "SPCX": [5, 8, 12], "SNDK": [5, 15, 25]}
+    assert set(shipped.reduce_positions_pct) == {"AMAT", "SPCX", "SNDK"}  # AMD solo reduce su exceso (opcion B)
     cfg = shipped.model_copy(
         update={
             "reduce_positions_pct": {"AAA": 100.0, "BBB": 100.0},
@@ -719,4 +719,8 @@ def test_escalones_sobre_el_precio_de_hoy_para_posiciones_concretas() -> None:
     out = _run(cfg, [_pos("AAA", 100.0, 200.0, weight=5.0), _pos("BBB", 100.0, 200.0, weight=5.0)])
     legs = {r["ticker"]: r["trim_ladder"] for r in out["positions"]}
     assert [round(leg["price"], 2) for leg in legs["AAA"]] == [108.0, 115.0, 125.0]  # sobre el precio de hoy
-    assert [round(leg["price"], 2) for leg in legs["BBB"]] == [200.0, 210.0, 220.0]  # desde la entrada hacia arriba
+    assert [round(leg["price"], 2) for leg in legs["BBB"]] == [
+        210.0,
+        220.0,
+        230.0,
+    ]  # desde la entrada +5 % hacia arriba

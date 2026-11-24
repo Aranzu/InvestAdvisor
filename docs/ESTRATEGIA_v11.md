@@ -62,7 +62,7 @@ stop tocado. Prioridad: sobrepeso (un tercio del exceso hasta 8 %) y luego los m
 lleva la cartera a su estructura objetivo en ~16-18 meses en vez de ~3 anos (`docs/CALIBRACION_ESTRES.md`).
 
 **Escalera opcional de ordenes limite (cubre un rebote violento):** para cada posicion sobre su peso maximo el review propone repartir el
-**exceso** (no la posicion) en tres ordenes limite. Por defecto van **ancladas a tu precio de entrada media hacia arriba** (0 %, +5 % y +10 %, `trim_ladder_anchor: entry`),
+**exceso** (no la posicion) en tres ordenes limite. Por defecto van **ancladas a tu precio de entrada media hacia arriba** (+5 %, +10 % y +15 %, `trim_ladder_anchor: entry`),
 sin quedar nunca bajo el precio de hoy + 1 %; asi no vendes con perdida, a cambio de que las posiciones muy bajo su entrada (SNDK, MU, NVDA)
 necesiten un rebote enorme y no se ejecuten por meses. Se pueden definir escalones propios por ticker (`trim_entry_steps_overrides`, hoy ninguno). El modo `price` las ancla al precio de hoy (+8 %, +15 % y +25 %, `trim_limit_steps_pct`). Vende solo
 lo que excede el peso de recorte, nunca la posicion entera (la estrategia sigue sin take profit), y se recalcula en cada review.
@@ -87,7 +87,7 @@ operativo >= 30 %, y revisiones de EPS al alza con mas alzas que bajas de analis
 
 Resultado con la opcion B: el factor IA baja de ~50 % a ~36 % (AVGO 7,9 + ASML 6,0 + MU 5,7 + SNDK 0,9 + NVDA 8,0 + AMD 8,0), aun sobre el tope de 30 %, que se alcanza con los aportes (la version que vendia AMD completa llegaba a ~28 %), y se liberan ~19 % del
 patrimonio (~7,7 M CLP) para el defensivo y el nucleo. Se ejecuta con la escalera de ordenes limite **desde tu entrada hacia arriba (0 %, +5 %, +10 %)**
-para el exceso de AMD, NVDA y GROY; AMAT y SPCX se venden completas (`reduce_positions_pct` al 100 %) con escalones sobre el precio de hoy (AMAT +8/+15/+25 %, SPCX +3/+6/+10 %; `trim_price_steps_overrides`), que pueden quedar bajo tu entrada. Es JUICIO, no regla; los puntos son
+para el exceso de AMD, NVDA y GROY; AMAT y SPCX se venden completas (`reduce_positions_pct` al 100 %) con escalones sobre el precio de hoy (AMAT +5/+15/+25 %, SPCX +5/+8/+12 %, SNDK +5/+15/+25 % con el 33 %; `trim_price_steps_overrides`), que pueden quedar bajo tu entrada. Es JUICIO, no regla; los puntos son
 una guia, no un modelo validado.
 
 ## Capa 3. Salidas

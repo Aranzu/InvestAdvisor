@@ -36,7 +36,7 @@ trim_limit_steps_pct: [8, 15, 25]
 # el precio de hoy (+8/+15/+25 %). Un tramo nunca queda por debajo de `trim_min_above_price_pct` sobre el precio de hoy. Con `entry`, las
 # posiciones muy bajo su entrada (SNDK, MU, NVDA) necesitan un rebote enorme y su tramo puede tardar mucho o no ejecutarse.
 trim_ladder_anchor: entry
-trim_entry_steps_pct: [0, 5, 10]
+trim_entry_steps_pct: [5, 10, 15]
 trim_min_above_price_pct: 1
 # Take profit sugerido por posicion (sugerencia, no regla; la estrategia sigue sin TP fijo y el Chandelier sigue protegiendo): tu entrada
 # media + 10 %, siempre sobre tu entrada, y nunca menos que hoy + 5 %. Es el precio donde revisar cerrar lo que quede.
@@ -45,14 +45,14 @@ take_profit_min_above_price_pct: 5
 # Escalones propios (% sobre tu entrada media) donde el consenso de analistas esta bien por encima: GROY y AMD venderian su exceso
 # bajo incluso el objetivo mas pesimista con los escalones generales.
 trim_entry_steps_overrides: {}
-# Escalones sobre el precio de HOY (no sobre tu entrada) para las que se venden por el negocio: AMAT (+8/+15/+25 %) y SPCX (+3/+6/+10 %; lock-up el
-# 8-dic). Pueden quedar bajo tu entrada.
-trim_price_steps_overrides: {AMAT: [8, 15, 25], SPCX: [3, 6, 10]}
+# Escalones sobre el precio de HOY (no sobre tu entrada) para las que se venden por el negocio o estan muy bajo su entrada: AMAT (+5/+15/+25 %), SPCX
+# (+5/+8/+12 %; lock-up el 8-dic) y SNDK (+5/+15/+25 %). El tramo 1 parte en +5 %. Pueden quedar bajo tu entrada.
+trim_price_steps_overrides: {AMAT: [5, 15, 25], SPCX: [5, 8, 12], SNDK: [5, 15, 25]}
 # Posiciones que quieres reducir aunque no excedan el peso maximo (decision tuya, JUICIO): % de la posicion que vende la escalera, en
 # tramos iguales. Plan de concentracion IA (2026-11-23): dejar las mejores del factor (AVGO, ASML, MU, SNDK y NVDA reducida al peso maximo)
 # y vender el resto (AMAT y SPCX completos) en la escalera. Opcion B (2026-11-23): AMD, NVDA y GROY solo reducen su exceso sobre el peso
 # maximo (hasta 8 %), desde tu entrada hacia arriba; AMAT y SPCX usan escalones sobre el precio de hoy. Ranking en docs/ESTRATEGIA_v11.md.
-reduce_positions_pct: {AMAT: 100, SPCX: 100}
+reduce_positions_pct: {AMAT: 100, SPCX: 100, SNDK: 33}
 # R6: caja objetivo, blanda (solo informa).
 cash_target_pct: 10
 # R8: modo defensivo por caida del patrimonio ajustada por aportes.
