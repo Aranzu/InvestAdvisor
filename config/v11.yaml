@@ -45,9 +45,8 @@ take_profit_min_above_price_pct: 5
 # Escalones propios (% sobre tu entrada media) donde el consenso de analistas esta bien por encima: GROY y AMD venderian su exceso
 # bajo incluso el objetivo mas pesimista con los escalones generales.
 trim_entry_steps_overrides: {}
-# Escalones sobre el precio de HOY (no sobre tu entrada) para las que se venden por el negocio o estan muy bajo su entrada: AMAT (+5/+15/+25 %), SPCX
-# (+5/+8/+12 %; lock-up el 8-dic). El tramo 1 parte en +5 %. Pueden quedar bajo tu entrada.
-trim_price_steps_overrides: {AMAT: [5, 15, 25], SPCX: [5, 8, 12]}
+# Escalones propios sobre el precio de HOY por ticker (ninguno desde el 2026-11-23: todas las ventas parten en tu entrada +5 %).
+trim_price_steps_overrides: {}
 # Posiciones que quieres reducir aunque no excedan el peso maximo (decision tuya, JUICIO): % de la posicion que vende la escalera, en
 # tramos iguales. Plan de concentracion IA (2026-11-23): dejar las mejores del factor (AVGO, ASML, MU, SNDK y NVDA reducida al peso maximo)
 # y vender el resto (AMAT y SPCX completos) en la escalera. Opcion B (2026-11-23): AMD, NVDA y GROY solo reducen su exceso sobre el peso

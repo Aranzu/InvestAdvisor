@@ -708,7 +708,7 @@ def test_take_profit_siempre_sobre_la_entrada() -> None:
 def test_escalones_sobre_el_precio_de_hoy_para_posiciones_concretas() -> None:
     shipped = load_v11()
     assert shipped is not None
-    assert shipped.trim_price_steps_overrides == {"AMAT": [5, 15, 25], "SPCX": [5, 8, 12]}
+    assert shipped.trim_price_steps_overrides == {}
     assert set(shipped.reduce_positions_pct) == {"AMAT", "SPCX", "SNDK", "MUX"}  # AMD solo reduce su exceso (opcion B)
     cfg = shipped.model_copy(
         update={
