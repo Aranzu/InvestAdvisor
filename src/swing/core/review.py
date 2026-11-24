@@ -369,15 +369,20 @@ def purchase_deviations(
     return lines
 
 
+def _es(text: str) -> str:
+    """Formato chileno de una cifra ya formateada: coma decimal y punto de miles (``1,425.08`` -> ``1.425,08``)."""
+    return text.replace(",", "§").replace(".", ",").replace("§", ".")
+
+
 def _ladder_pct(level: float, price: object) -> str:
     if isinstance(price, (int, float)) and price > 0:
-        return f"{(level / float(price) - 1.0) * 100.0:+.1f} %"
+        return _es(f"{(level / float(price) - 1.0) * 100.0:+.1f} %")
     return "-"
 
 
 def _ladder_pct_value(value: object) -> str:
     if isinstance(value, (int, float)) and value == value:
-        return f"{float(value):+.1f} %"
+        return _es(f"{float(value):+.1f} %")
     return "-"
 
 
@@ -412,28 +417,29 @@ def _consolidated_table(
         ticker = str(row.get("ticker"))
         data, context = fields.get(ticker, {}), contexts.get(ticker, {})
         target, upside = data.get("target_price"), data.get("target_upside_pct")
-        target_cell = f"{_num(target)} ({_signed(upside)})" if isinstance(target, (int, float)) else "-"
+        target_cell = _es(f"{_num(target)} ({_signed(upside)})") if isinstance(target, (int, float)) else "-"
         count, consensus = data.get("analyst_count"), data.get("recommendation_key")
         analysts = f"{int(count)} - {consensus}" if isinstance(count, (int, float)) and consensus else "-"
         flags = ", ".join(str(flag) for flag in row.get("flags") or []) or "OK"
         ladder = [leg for leg in (row.get("trim_ladder") or []) if isinstance(leg, Mapping)]
-        ladder_cell = " / ".join(f"{float(leg['price']):,.2f}" for leg in ladder) if ladder else "-"
+        ladder_cell = " / ".join(_es(f"{float(leg['price']):,.2f}") for leg in ladder) if ladder else "-"
         tp = row.get("take_profit")
         price_now = row.get("price")
         entry_now = row.get("entry") or context.get("entry_usd")
         if isinstance(tp, (int, float)) and isinstance(price_now, (int, float)) and price_now > 0:
             vs_entry = (
-                f", {_signed((float(tp) / float(entry_now) - 1.0) * 100.0)} vs entrada"
+                f", {_es(_signed((float(tp) / float(entry_now) - 1.0) * 100.0))} vs entrada"
                 if isinstance(entry_now, (int, float)) and entry_now > 0
                 else ""
             )
-            tp_cell = f"{_num(tp)} ({_signed((float(tp) / float(price_now) - 1.0) * 100.0)} hoy{vs_entry})"
+            tp_cell = f"{_es(_num(tp))} ({_es(_signed((float(tp) / float(price_now) - 1.0) * 100.0))} hoy{vs_entry})"
         else:
             tp_cell = "-"
         lines.append(
-            f"| {ticker} | {_short_action(ticker, by_order.get(ticker), notes)} | {_num(row.get('price'))} | "
-            f"{_num(row.get('entry') or context.get('entry_usd'))} | {_signed(row.get('ret_entry_pct'))} | "
-            f"{_pct(row.get('weight_equity_pct'))} | {_num(row.get('hard_stop'))} ({_signed(row.get('stop_dist_pct'))}) | "
+            f"| {ticker} | {_short_action(ticker, by_order.get(ticker), notes)} | {_es(_num(row.get('price')))} | "
+            f"{_es(_num(row.get('entry') or context.get('entry_usd')))} | {_es(_signed(row.get('ret_entry_pct')))} | "
+            f"{_es(_pct(row.get('weight_equity_pct')))} | "
+            f"{_es(_num(row.get('hard_stop')) + ' (' + _signed(row.get('stop_dist_pct')) + ')')} | "
             f"{target_cell} | {tp_cell} | {analysts} | {flags} | {ladder_cell} |"
         )
     lines.append("")
@@ -621,12 +627,14 @@ def render_review(
     for item in v11_rows:
         ladder = [t for t in (item.get("trim_ladder") or []) if isinstance(t, Mapping)]
         raw = volumes.get(str(item.get("ticker")))
+        after = _es(f"{float(item.get('trim_after_pct') or 0.0):.1f}")
         for number, leg in enumerate(ladder, start=1):
-            shares = f"{float(raw) * float(leg['fraction']):.2f}" if isinstance(raw, (int, float)) else "-"
+            shares = _es(f"{float(raw) * float(leg['fraction']):,.2f}") if isinstance(raw, (int, float)) else "-"
+            level = _es(f"{float(leg['price']):,.2f}")
             ladder_rows.append(
-                f"| {item.get('ticker')} | {number} | {shares} | {float(leg['price']):,.2f} | "
+                f"| {item.get('ticker')} | {number} | {shares} | {level} | "
                 f"{_ladder_pct(float(leg['price']), item.get('price'))} | {_ladder_pct_value(leg.get('vs_entry_pct'))} | "
-                f"{float(item.get('trim_after_pct') or 0.0):.1f} % | {item.get('trim_reason') or '-'} |"
+                f"{after} % | {item.get('trim_reason') or '-'} |"
             )
     plan = summary.get("contribution")
     contribution = contribution_line(plan) if isinstance(plan, Mapping) else ""
