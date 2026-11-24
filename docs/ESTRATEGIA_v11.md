@@ -87,7 +87,7 @@ operativo >= 30 %, y revisiones de EPS al alza con mas alzas que bajas de analis
 
 Resultado con la opcion B: el factor IA baja de ~50 % a ~36 % (AVGO 7,9 + ASML 6,0 + MU 5,7 + SNDK 0,9 + NVDA 8,0 + AMD 8,0), aun sobre el tope de 30 %, que se alcanza con los aportes (la version que vendia AMD completa llegaba a ~28 %), y se liberan ~19 % del
 patrimonio (~7,7 M CLP) para el defensivo y el nucleo. Se ejecuta con la escalera de ordenes limite **desde tu entrada hacia arriba (0 %, +5 %, +10 %)**
-para el exceso de AMD, NVDA y GROY; AMAT y SPCX se venden completas (`reduce_positions_pct` al 100 %) con escalones sobre el precio de hoy (AMAT +5/+15/+25 %, SPCX +5/+8/+12 %, SNDK +5/+15/+25 % con el 33 %; `trim_price_steps_overrides`), que pueden quedar bajo tu entrada. Es JUICIO, no regla; los puntos son
+para el exceso de AMD, NVDA y GROY; AMAT y SPCX se venden completas (`reduce_positions_pct` al 100 %) con escalones sobre el precio de hoy (AMAT +5/+15/+25 % y SPCX +5/+8/+12 %; `trim_price_steps_overrides`). **Decision del 2026-11-23:** SNDK y MUX se venden **completas** (`reduce_positions_pct` al 100 %) desde tu entrada +5 % hacia arriba (+5/+10/+15 %), aunque eso exija un rebote enorme (SNDK +114 %, MUX +43 %), que pueden quedar bajo tu entrada. Es JUICIO, no regla; los puntos son
 una guia, no un modelo validado.
 
 ## Capa 3. Salidas
