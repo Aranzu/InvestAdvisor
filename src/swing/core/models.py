@@ -181,6 +181,9 @@ class V11Config(StrictModel):
     # ``take_profit_min_above_price_pct`` %. Siempre queda sobre tu entrada. ``None`` = apagado.
     take_profit_margin_pct: float | None = Field(default=None, ge=0.0, le=1000.0)
     take_profit_min_above_price_pct: float = Field(default=5.0, ge=0.0, le=1000.0)
+    # Escalones sobre el PRECIO DE HOY (% sobre el cierre) para posiciones concretas, aunque la escalera general este anclada a la entrada:
+    # para las que el motivo de vender es el negocio y no tu precio de compra.
+    trim_price_steps_overrides: dict[str, list[float]] = Field(default_factory=dict)
     trim_min_above_price_pct: float = Field(default=1.0, ge=0.0, le=100.0)
     opportunistic_trim_monthly_pct: float | None = Field(default=None, gt=0.0, le=100.0)
     # Presupuesto de perdida en estres: peso del factor x golpe + resto x golpe (``None`` = apagado).

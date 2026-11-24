@@ -703,3 +703,20 @@ def test_take_profit_siempre_sobre_la_entrada() -> None:
     assert tp["LEJOS"] == pytest.approx(110.0)
     assert tp["GANA"] == pytest.approx(136.5)
     assert all(tp[t] > 100.0 for t in tp)  # nunca bajo la entrada
+
+
+def test_escalones_sobre_el_precio_de_hoy_para_posiciones_concretas() -> None:
+    shipped = load_v11()
+    assert shipped is not None
+    assert shipped.trim_price_steps_overrides == {"AMAT": [8, 15, 25], "SPCX": [3, 6, 10]}
+    assert set(shipped.reduce_positions_pct) == {"AMAT", "SPCX"}  # AMD solo reduce su exceso (opcion B)
+    cfg = shipped.model_copy(
+        update={
+            "reduce_positions_pct": {"AAA": 100.0, "BBB": 100.0},
+            "trim_price_steps_overrides": {"AAA": [8, 15, 25]},
+        }
+    )
+    out = _run(cfg, [_pos("AAA", 100.0, 200.0, weight=5.0), _pos("BBB", 100.0, 200.0, weight=5.0)])
+    legs = {r["ticker"]: r["trim_ladder"] for r in out["positions"]}
+    assert [round(leg["price"], 2) for leg in legs["AAA"]] == [108.0, 115.0, 125.0]  # sobre el precio de hoy
+    assert [round(leg["price"], 2) for leg in legs["BBB"]] == [200.0, 210.0, 220.0]  # desde la entrada hacia arriba

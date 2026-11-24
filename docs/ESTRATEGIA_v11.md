@@ -82,12 +82,12 @@ operativo >= 30 %, y revisiones de EPS al alza con mas alzas que bajas de analis
 | 1-3 | AVGO, ASML, MU | 5/5 | ninguna | dejar |
 | 4 | SNDK | 4/5 | FCF cae contra el trimestre previo | dejar (0,9 % del patrimonio) |
 | 5 | AMAT | 3/5 | F-Score 6, margen operativo bajando | vender |
-| 6-7 | AMD, NVDA | 2/5 | AMD: FCF cae, margen 18 %; NVDA: F-Score 4, FCF cae, mas bajas de analistas | AMD vender; NVDA reducir al peso maximo (excepcion: lider con ingresos +103 % y margen de 66 %; se revisa con el nuevo CEO y el Q4) |
+| 6-7 | AMD, NVDA | 2/5 | AMD: FCF cae, margen 18 %; NVDA: F-Score 4, FCF cae, mas bajas de analistas | **opcion B (2026-11-23)**: ambas reducen solo su exceso hasta 8 % (AMD tiene las mejores revisiones de EPS de las cinco; NVDA es lider con ingresos +103 % y margen de 66 %) |
 | 8 | SPCX | 1/5 | FCF de -10 mil M por trimestre, F-Score 5, revisiones a la baja | vender |
 
-Resultado: el factor IA baja de 47,8 % a ~28 % (AVGO 8,4 + ASML 6,0 + MU 5,2 + SNDK 0,9 + NVDA 8,0), bajo el tope de 30 %, y se liberan ~19 % del
+Resultado con la opcion B: el factor IA baja de ~50 % a ~36 % (AVGO 7,9 + ASML 6,0 + MU 5,7 + SNDK 0,9 + NVDA 8,0 + AMD 8,0), aun sobre el tope de 30 %, que se alcanza con los aportes (la version que vendia AMD completa llegaba a ~28 %), y se liberan ~19 % del
 patrimonio (~7,7 M CLP) para el defensivo y el nucleo. Se ejecuta con la escalera de ordenes limite **desde tu entrada hacia arriba (0 %, +5 %, +10 %)**
-para AMD, AMAT y SPCX (`reduce_positions_pct` al 100 %) y el exceso de NVDA: nunca se vende con perdida. Es JUICIO, no regla; los puntos son
+para el exceso de AMD, NVDA y GROY; AMAT y SPCX se venden completas (`reduce_positions_pct` al 100 %) con escalones sobre el precio de hoy (AMAT +8/+15/+25 %, SPCX +3/+6/+10 %; `trim_price_steps_overrides`), que pueden quedar bajo tu entrada. Es JUICIO, no regla; los puntos son
 una guia, no un modelo validado.
 
 ## Capa 3. Salidas

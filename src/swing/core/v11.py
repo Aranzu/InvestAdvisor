@@ -577,8 +577,9 @@ def _trim_ladder(
 
     Cubre el exceso de peso (sobrepeso) o el % que el usuario eligio reducir (``reduce_positions_pct``); nunca mas.
     """
-    anchored = cfg.trim_ladder_anchor == "entry" and entry is not None and entry > 0.0
-    steps = (
+    price_override = cfg.trim_price_steps_overrides.get(ticker)
+    anchored = cfg.trim_ladder_anchor == "entry" and entry is not None and entry > 0.0 and not price_override
+    steps = price_override or (
         (cfg.trim_entry_steps_overrides.get(ticker) or cfg.trim_entry_steps_pct)
         if anchored
         else cfg.trim_limit_steps_pct

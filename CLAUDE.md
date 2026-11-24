@@ -21,7 +21,7 @@ es asesoria financiera personalizada.
   stop duro = min(30 %, 5xATR14) bajo el ancla; max. 12 posiciones; **presupuesto de perdida en estres <= 30 %** (golpes por
   bloque calibrados en `docs/CALIBRACION_ESTRES.md`); peso <= 10 %, tema <= 25 % y factor IA <= 30 %; caja objetivo 10 % (blanda);
   estructura objetivo: nucleo (ETF S&P 500) 35 %, satelite ~30 %, defensivo (oro y renta fija) 20 %, caja 10-15 %. Todo eso solo
-  bloquea compras o sugiere recortes oportunistas semanales (~2 %/mes del satelite, solo en rebotes sobre la SMA20, sin plazo) y una escalera opcional de ordenes limite del exceso (desde tu precio de entrada hacia arriba, 0/+5/+10 %; plan: vender AMD, AMAT y SPCX, reducir NVDA y dejar AVGO, ASML, MU y SNDK): **no hay ventas forzadas ni horizonte**. Se vende por
+  bloquea compras o sugiere recortes oportunistas semanales (~2 %/mes del satelite, solo en rebotes sobre la SMA20, sin plazo) y una escalera opcional de ordenes limite del exceso (desde tu precio de entrada hacia arriba, 0/+5/+10 %; plan opcion B: vender AMAT y SPCX, reducir el exceso de NVDA, AMD y GROY a 8 % y dejar AVGO, ASML, MU y SNDK): **no hay ventas forzadas ni horizonte**. Se vende por
   stop (R10) o por tesis rota con evidencia primaria.
 - **Capa 2, seleccion (`screen`):** F-Score de Piotroski >= 7, margen operativo > 0, FCF > 0, momentum 12-1 en el
   tercio superior; SPY bajo su SMA200: compras a **medio riesgo** (ya no se bloquean) y el aporte va a caja.
