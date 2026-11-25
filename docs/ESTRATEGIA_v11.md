@@ -91,6 +91,9 @@ patrimonio (~7,7 M CLP) para el defensivo y el nucleo. Se ejecuta con la escaler
 para el exceso de AMD, NVDA y GROY; AMAT y SPCX se venden completas (`reduce_positions_pct` al 100 %) con escalones sobre el precio de hoy (`trim_price_steps_overrides`, hoy ninguno). **Decision del 2026-11-23:** AMAT, SPCX, SNDK y MUX se venden **completas** (`reduce_positions_pct` al 100 %) desde tu entrada +5 % hacia arriba (+5/+10/+15 %), aunque eso exija un rebote grande (AMAT +25 %, SPCX +22 %, MUX +43 %, SNDK +114 %), que pueden quedar bajo tu entrada. Es JUICIO, no regla; los puntos son
 una guia, no un modelo validado.
 
+Las posiciones con **peso objetivo** (`reduce_to_weight_pct`: AMD, NVDA y GROY a 8 %) mantienen su escalera aunque el peso baje del maximo de 10 %,
+para que las ordenes no aparezcan y desaparezcan mientras el peso oscila.
+
 ## Capa 3. Salidas
 - **Stop duro:** R2; solo sube.
 - **Trailing Chandelier (proteccion de ganancias):** desde **+1R sobre tu entrada real** (no desde el ancla de

@@ -52,6 +52,9 @@ trim_price_steps_overrides: {}
 # y vender el resto (AMAT y SPCX completos) en la escalera. Opcion B (2026-11-23): AMD, NVDA y GROY solo reducen su exceso sobre el peso
 # maximo (hasta 8 %), desde tu entrada hacia arriba; AMAT y SPCX usan escalones sobre el precio de hoy. Ranking en docs/ESTRATEGIA_v11.md.
 reduce_positions_pct: {AMAT: 100, SPCX: 100, SNDK: 100, MUX: 100}
+# Opcion B: AMD, NVDA y GROY se llevan a 8 % del patrimonio con la escalera, aunque hoy no excedan el maximo de 10 % (evita que la
+# escalera aparezca y desaparezca cuando el peso oscila alrededor del 10 %).
+reduce_to_weight_pct: {AMD: 8, NVDA: 8, GROY: 8}
 # R6: caja objetivo, blanda (solo informa).
 cash_target_pct: 10
 # R8: modo defensivo por caida del patrimonio ajustada por aportes.

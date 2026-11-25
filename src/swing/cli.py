@@ -19,6 +19,7 @@ from typing import Annotated, Any
 
 import typer
 
+from swing.adapters.cache import BarsCache
 from swing.adapters.config_loader import (
     ConfigError,
     load_factors,
@@ -349,6 +350,27 @@ def _analyst_notes(path: Path, today: dt.date) -> str:
     return f"_Datos analizados al {analysed}._\n\n{body}" if body else ""
 
 
+def _adjusted_closes(entries: Sequence[Mapping[str, Any]]) -> dict[tuple[str, str], float]:
+    """Cierre en cache (ajustado por splits) de cada ``(ticker, fecha)`` del diario; vacio para lo que no este en la cache."""
+    cache = BarsCache(Path(__file__).resolve().parents[2] / "cache" / "bars")
+    wanted: dict[str, set[str]] = {}
+    for entry in entries:
+        wanted.setdefault(str(entry.get("ticker")), set()).add(str(entry.get("date")))
+    out: dict[tuple[str, str], float] = {}
+    for ticker, dates in wanted.items():
+        path = cache.path_for(to_yahoo_symbol(ticker))
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines()[1:]:
+            fields = line.split(",")
+            if len(fields) > 4 and fields[0][:10] in dates:
+                try:
+                    out[(ticker, fields[0][:10])] = float(fields[4])
+                except ValueError:
+                    continue
+    return out
+
+
 def _update_journal(
     config_dir: Path,
     stats_report: StatsReport,
@@ -370,7 +392,7 @@ def _update_journal(
     lines = [
         f"{item['date']} {item['ticker']}: {item['ret_pct']:+.1f} % en {item['sessions']} ses.; "
         f"orden {item['order'] or '-'}" + (" (bajo el stop de entonces)" if item["below_stop"] else "")
-        for item in decision_journal.outcomes(previous, prices, today)[-20:]
+        for item in decision_journal.outcomes(previous, prices, today, adjusted=_adjusted_closes(previous))[-20:]
     ]
     if persist and v11_should_persist(today, cfg):
         entries = decision_journal.make_entries(today, [r for r in rows if isinstance(r, dict)], by_ticker)

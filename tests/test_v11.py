@@ -724,3 +724,16 @@ def test_escalones_sobre_el_precio_de_hoy_para_posiciones_concretas() -> None:
         220.0,
         230.0,
     ]  # desde la entrada +5 % hacia arriba
+
+
+def test_escalera_hacia_un_peso_objetivo_aunque_no_exceda_el_maximo() -> None:
+    shipped = load_v11()
+    assert shipped is not None
+    assert shipped.reduce_to_weight_pct == {"AMD": 8, "NVDA": 8, "GROY": 8}
+    out = _run(shipped, [_pos("AMD", 100.0, 100.0, weight=9.9), _pos("ZZZ", 100.0, 100.0, weight=9.9)])
+    amd, other = out["positions"]
+    assert amd["trim_reason"] == "peso objetivo" and v11.STATUS_OVERWEIGHT not in amd["flags"]
+    assert sum(leg["fraction"] for leg in amd["trim_ladder"]) == pytest.approx((9.9 - 8.0) / 9.9)
+    assert other["trim_ladder"] == []  # sin peso objetivo ni sobrepeso no hay escalera
+    low = _run(shipped, [_pos("AMD", 100.0, 100.0, weight=7.5)])["positions"][0]
+    assert low["trim_ladder"] == []  # ya bajo el objetivo

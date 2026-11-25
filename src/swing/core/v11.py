@@ -554,6 +554,9 @@ def _trim_fraction(ticker: str, weight: float, overweight: bool, cfg: V11Config)
     chosen = cfg.reduce_positions_pct.get(ticker)
     if chosen is not None:
         return min(1.0, chosen / 100.0)
+    goal = cfg.reduce_to_weight_pct.get(ticker)
+    if goal is not None and weight > 0.0:
+        return max(0.0, (weight - goal) / weight)
     if overweight and weight > 0.0:
         return max(0.0, (weight - cfg.max_weight_hold_trim_pct) / weight)
     return 0.0
@@ -562,6 +565,8 @@ def _trim_fraction(ticker: str, weight: float, overweight: bool, cfg: V11Config)
 def _trim_reason(ticker: str, overweight: bool, cfg: V11Config) -> str | None:
     if ticker in cfg.reduce_positions_pct:
         return "reduccion elegida"
+    if ticker in cfg.reduce_to_weight_pct and not overweight:
+        return "peso objetivo"
     return "sobrepeso" if overweight else None
 
 

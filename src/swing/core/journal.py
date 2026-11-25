@@ -13,6 +13,9 @@ from typing import Any
 
 from swing.core.calendar import SessionCalendar
 
+#: Si el cierre ajustado de la fecha de la foto sale de esta banda respecto del precio guardado, hubo un split despues.
+SPLIT_BAND = (0.67, 1.5)
+
 
 def make_entries(
     today: dt.date,
@@ -49,8 +52,13 @@ def outcomes(
     today: dt.date,
     *,
     min_sessions: int = 5,
+    adjusted: Mapping[tuple[str, str], float] | None = None,
 ) -> list[dict[str, Any]]:
-    """Resultado aproximado de cada foto con al menos ``min_sessions`` sesiones de antiguedad."""
+    """Resultado aproximado de cada foto con al menos ``min_sessions`` sesiones de antiguedad.
+
+    ``adjusted`` = cierre ajustado por splits de cada ``(ticker, fecha)``: si difiere mucho del precio guardado en la
+    foto (un split posterior), se usa el ajustado y el stop de entonces se reescala en la misma proporcion.
+    """
     calendar = SessionCalendar.us()
     out: list[dict[str, Any]] = []
     for entry in entries:
@@ -67,6 +75,11 @@ def outcomes(
         if sessions < min_sessions:
             continue
         stop = entry.get("hard_stop")
+        reference = adjusted.get((ticker, day.isoformat())) if adjusted else None
+        if reference is not None and reference > 0.0 and not SPLIT_BAND[0] <= reference / float(then) <= SPLIT_BAND[1]:
+            if isinstance(stop, (int, float)):
+                stop = float(stop) * reference / float(then)
+            then = reference
         out.append(
             {
                 "date": day.isoformat(),

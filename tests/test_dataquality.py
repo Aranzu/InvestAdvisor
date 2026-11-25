@@ -250,3 +250,20 @@ def test_entrada_sugerida_del_screen_es_un_retroceso_acotado_por_la_sma50() -> N
     assert suggested_entry(100.0, 2.0, 105.0) == pytest.approx(98.0)
     # Sin SMA50 usa el retroceso de 1 ATR.
     assert suggested_entry(100.0, 4.0, None) == pytest.approx(96.0)
+
+
+def test_diario_reescala_un_split_posterior_a_la_foto() -> None:
+    import datetime as dt
+
+    from swing.core import journal
+
+    entry = {"date": "2026-11-16", "ticker": "SNDK", "price": 809.11, "hard_stop": 566.38, "order": None}
+    today = dt.date(2026, 11, 24)
+    raw = journal.outcomes([entry], {"SNDK": 77.95}, today)[0]
+    assert raw["ret_pct"] < -89.0 and raw["below_stop"]  # sin ajuste el split parece un desplome
+    fixed = journal.outcomes([entry], {"SNDK": 77.95}, today, adjusted={("SNDK", "2026-11-16"): 101.14})[0]
+    assert fixed["ret_pct"] == pytest.approx((77.95 / 101.14 - 1) * 100.0)  # -22,9 % real
+    assert fixed["below_stop"] is False  # stop reescalado a 70,8
+    # Un cambio normal de precio en la cache no cambia la referencia.
+    same = journal.outcomes([entry], {"SNDK": 800.0}, today, adjusted={("SNDK", "2026-11-16"): 809.0})[0]
+    assert same["ret_pct"] == pytest.approx((800.0 / 809.11 - 1) * 100.0)
