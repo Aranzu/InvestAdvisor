@@ -40,7 +40,8 @@ ordenes.
 | Estructura | objetivo: nucleo (ETF S&P 500) 35 %, satelite ~30 %, defensivo (oro y renta fija) 20 %, caja 10-15 %. Los ETF de nucleo, oro y renta fija no llevan stop, alarma ni peso maximo y **nunca son desvio**. Instrumentos en XTB segun sus fichas (verificar ticker y moneda): nucleo CSPX.UK, VUSA.UK, SPXS.UK, P500.DE; oro EGLN.UK, SGLD.UK, GBSE.IT, GLDM; renta fija IB01.UK (letra corta), CBU0.UK, AGGU.UK, DTLA.UK. Compras fuera de las reglas solo desde un **bolsillo libre** de 3 % del patrimonio (con stop definido antes y 24 horas de espera); sobre eso es **desvio** | |
 | Factor IA | tope de **30 %** que **solo bloquea compras** en el factor (sin escalones de fecha) | |
 | Regimen | SPY bajo su SMA200: las compras siguen permitidas pero con **la mitad del riesgo** (el backtest de cartera no mostro que bloquear ayude); el aporte va a caja | |
-| Seleccion | F-Score de Piotroski >= 7, margen operativo > 0, FCF > 0, momentum 12-1 en el tercio superior, sobre SMA200 | |
+| Seleccion | F-Score de Piotroski >= 7, margen operativo > 0, FCF de 12 meses > 0, momentum 12-1 en el tercio superior, sobre SMA200 | |
+| Orden de candidatos | 85 % fundamental (valor vs su sector y FCF/capitalizacion 30, calidad 35, crecimiento 25, analistas 10) y 15 % baja correlacion con mi cartera (60 sesiones); el momentum solo filtra. Sin validar | |
 
 Las posiciones previas a v11 tienen un stop nuevo anclado al precio de la primera sesion v11: por eso el riesgo
 real contra la entrada puede superar el 1 % en las que ya estan en perdida. No es un error; la alarma de -20 %
@@ -127,7 +128,7 @@ decisiones (fecha | ticker | accion | precio ref. | stop duro | motivo | OVERRID
 Primero revisa los **bloqueos** del Panel v11 (mas de 12 posiciones, perdida en estres > 30 %, factor o tema sobre su
 tope, modo defensivo): si hay alguno responde **NO PASA** con la regla y la cifra, y ofrece una
 watchlist con disparador. Si no hay bloqueo, para cada candidato (maximo 3): tesis en 2 lineas y que la invalida;
-cumple F-Score >= 7, margen operativo y FCF positivos, momentum 12-1 y precio sobre la SMA200; stop duro; tamano
+cumple F-Score >= 7, margen operativo y FCF positivos, momentum 12-1 y precio sobre la SMA200; compara su P/E con el de su sector y di si se mueve igual que lo que ya tengo; stop duro; tamano
 (1 % / distancia al stop, nunca sobre 8 %; la mitad con SPY bajo su SMA200); sin earnings en <= 5 sesiones; tema y factor sin superar su tope; sin
 re-entrada en espera (R11). Entrega por candidato: Tema | Por que ahora (2 lineas con datos y fecha) | Entrada |
 Stop duro | Tamano (% y acciones) | Riesgo de evento | Fuente y fecha | Conviccion 4/6/8. No propongas vender

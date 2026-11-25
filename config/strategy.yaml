@@ -42,12 +42,20 @@ fundamentals:
   # max_price_to_book / pb_good / pb_bad quedan sin efecto. Encenderlo solo si se acepta
   # el sesgo hacia sectores de activos tangibles.
   use_price_to_book: false
+  # Valor comparado con el sector (P/E / mediana del sector) y rendimiento de FCF de 12 meses (FCF / capitalizacion): un sector de P/E
+  # bajo por naturaleza ya no suma solo por eso. No corrige un maximo de ciclo del sector entero. `absolute` = comportamiento anterior.
+  value_mode: sector
+  rel_pe_good: 0.7
+  rel_pe_bad: 1.5
+  fcf_yield_good: 0.08
+  fcf_yield_bad: 0.0
+  min_sector_peers: 3
   min_return_on_equity: 0.05
   min_profit_margin: 0.0
   min_revenue_growth: -0.05
   max_debt_to_equity: 3.0
   # v11 (docs/ESTRATEGIA_v11.md): calidad = F-Score de Piotroski >= 7 (con al menos 7 senales
-  # calculables), margen operativo positivo y FCF positivo del ultimo trimestre.
+  # calculables), margen operativo positivo y FCF positivo de 12 meses (ultimo trimestre si faltan datos).
   min_operating_margin: 0.0
   require_positive_fcf: true
   min_f_score: 7
@@ -77,11 +85,12 @@ fundamentals:
     # Consenso de analistas (recommendationMean: 1 = compra fuerte, 5 = venta).
     rec_good: 1.5
     rec_bad: 3.5
+  # Analistas (proyecciones) pesan menos: sus objetivos tienen sesgo positivo y van rezagados.
   weights:
     value: 0.30
-    quality: 0.30
-    growth: 0.20
-    projections: 0.20
+    quality: 0.35
+    growth: 0.25
+    projections: 0.10
 
 screener:
   top: 25
@@ -94,7 +103,13 @@ screener:
   # Fraccion del score final que aporta la fuerza relativa (percentil en todo el
   # universo); el resto es el score fundamental. Momentum de 6 meses es el factor
   # con mas evidencia en horizontes de swing; 0 = solo desempata.
-  momentum_weight: 0.30
+  # El momentum ya filtra (tercio superior y piso de fuerza relativa): no vuelve a contar en el score.
+  momentum_weight: 0.0
+  # Diversificacion: fraccion del score final por baja correlacion (60 sesiones) con tu cartera; y seguimiento del screen a 20 y 60
+  # sesiones contra SPY (state/diario_screen.jsonl).
+  diversification_weight: 0.15
+  correlation_sessions: 60
+  track_horizons: [20, 60]
   # Piso de fuerza relativa: fuera lo que rinde peor que la mitad del universo.
   # null desactiva el piso.
   min_rs_percentile: 50

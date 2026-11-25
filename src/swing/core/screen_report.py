@@ -12,6 +12,7 @@ import datetime as dt
 from collections.abc import Mapping, Sequence
 
 from swing.core.discovery import DiscoveredCandidate, RejectedCandidate
+from swing.core.screen_journal import HorizonSummary
 
 
 def _num(value: object, digits: int = 2) -> str:
@@ -134,6 +135,42 @@ def _portfolio_context_lines(report: ScreenReport) -> list[str]:
     return lines
 
 
+def _tracking_lines(report: ScreenReport) -> list[str]:
+    """Que paso con los candidatos de corridas anteriores, contra el SPY."""
+    lines = ["## Seguimiento del screen", ""]
+    if not report.tracking:
+        lines += [
+            f"Sin resultados todavia: {report.tracked_days} fecha(s) guardada(s) en el diario; el primer resumen sale cuando una fecha "
+            "cumpla 20 sesiones. Es la unica forma de validar la seleccion con evidencia propia.",
+            "",
+        ]
+        return lines
+    lines += [
+        "| Plazo (sesiones) | Candidatos medidos | Retorno medio | Exceso vs SPY | Le ganaron al SPY |",
+        "|---:|---:|---:|---:|---:|",
+    ]
+    for item in report.tracking:
+        lines.append(
+            f"| {item.horizon} | {item.picks} | {item.mean_return * 100:+.1f} % | {item.mean_excess * 100:+.1f} % | "
+            f"{item.beat_share * 100:.0f} % |"
+        )
+    lines += ["", "Pocas observaciones y fechas solapadas: no es una prueba hasta acumular meses.", ""]
+    return lines
+
+
+def _score_note(settings: Mapping[str, object]) -> str:
+    """Como se arma el score y que dice la columna de correlacion, con los pesos vigentes."""
+    raw = settings.get("diversification_weight")
+    weight = float(raw) if isinstance(raw, (int, float)) else 0.0
+    if weight <= 0.0:
+        return "Score = score fundamental mezclado con el momentum segun `momentum_weight`."
+    return (
+        f"Score = {(1.0 - weight) * 100:.0f} % score fundamental y {weight * 100:.0f} % diversificacion. **Corr. cartera** = "
+        f"correlacion de los retornos diarios con tu cartera actual en las ultimas {_setting(settings, 'correlation_sessions')} "
+        "sesiones: mientras mas baja, mas diversifica (sobre 0.60 se mueve casi como lo que ya tienes). Sin dato, el score no cambia."
+    )
+
+
 def _diff_list(diff: Mapping[str, object], key: str) -> list[str]:
     values = diff.get(key)
     if not isinstance(values, list):
@@ -190,10 +227,10 @@ def render_screen_report(report: ScreenReport) -> str:
         lines.append("")
         lines.append(
             "| # | Ticker | Tema | Score | Fund | Valor | Calidad | Crec | Proy | Upside | "
-            "Cobertura | Datos | RS % | Earnings | ADV MUSD | Precio | Entrada sugerida | ATR % | Stop % | Peso max % |"
+            "Cobertura | Datos | RS % | Earnings | ADV MUSD | Precio | Entrada sugerida | ATR % | Stop % | Peso max % | Corr. cartera |"
         )
         lines.append(
-            "|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|---:|---:|---:|---:|---:|---:|"
+            "|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|---:|---:|---:|---:|---:|---:|---:|"
         )
         for index, candidate in enumerate(report.candidates, start=1):
             lines.append(
@@ -205,14 +242,16 @@ def render_screen_report(report: ScreenReport) -> str:
                 f"{candidate.data_quality} | {candidate.rs_percentile:.1f} | "
                 f"{_earnings_cell(report, candidate.ticker)} | "
                 f"{_num(candidate.adv_usd / 1e6, 1)} | {_num(candidate.close)} | {_entry_cell(report, candidate)} | "
-                f"{_num(candidate.atr_pct, 1)} | {_sizing_cells(report, candidate.atr_pct)} |"
+                f"{_num(candidate.atr_pct, 1)} | {_sizing_cells(report, candidate.atr_pct)} | {_num(candidate.correlation)} |"
             )
         lines.append("")
+        lines.append(_score_note(report.settings))
+        lines.append("")
         lines.append(
-            "Score = mezcla del score fundamental y el percentil de fuerza relativa; "
             "`Datos` distingue `ok` de `sin_datos`. Un `-` es 'sin dato', nunca cero. **Entrada sugerida** = orden limite de compra "
             "a un retroceso de 1 x ATR bajo el cierre, sin bajar de la SMA50: puede no ejecutarse si la accion no retrocede; "
-            "el screen puntua la valoracion (PER), la extension sobre la SMA50 y el potencial de analistas, pero no el momento de entrada."
+            "el screen puntua la valoracion (PER y flujo de caja), la extension sobre la SMA50 y el potencial de analistas, "
+            "pero no el momento de entrada."
         )
         lines.append("")
     else:
@@ -221,6 +260,7 @@ def render_screen_report(report: ScreenReport) -> str:
         lines.append("Sin candidatos que cumplan el tecnico, los fundamentales y los filtros.")
         lines.append("")
 
+    lines.extend(_tracking_lines(report))
     lines.append("## Tesis de compra")
     lines.append("")
     lines.append(
@@ -282,17 +322,20 @@ def render_screen_report(report: ScreenReport) -> str:
     lines.append("## Metodologia y limites")
     lines.append("")
     lines.append(
-        "- El ranking es determinista: score fundamental (valor/calidad/crecimiento/"
-        "proyecciones) mezclado con el percentil de fuerza relativa del universo."
+        "- El ranking es determinista: score fundamental (valor comparado con el sector y rendimiento de FCF, calidad, "
+        "crecimiento y proyecciones con poco peso) mezclado con la diversificacion frente a tu cartera. El momentum solo filtra. "
+        "Estos criterios no estan validados con datos historicos: el seguimiento del screen es lo que los medira."
     )
     lines.append(
         "- El P/B esta apagado por defecto (`fundamentals.use_price_to_book`): no es "
-        "comparable entre sectores; el valor lo mide el P/E."
+        "comparable entre sectores; el valor lo miden el P/E contra la mediana de su sector (entre los que pasan el tecnico) "
+        "y el flujo de caja libre de 12 meses sobre la capitalizacion. Comparar dentro del sector no corrige un maximo de ciclo del "
+        "sector entero."
     )
     lines.append(
         "- El universo del S&P 500 es el de **hoy**; cualquier backtest historico arrastra sesgo de supervivencia."
     )
-    lines.append("- `screen` no fija stops, tamano ni ordenes: eso lo resuelve `review` con P1/P2/P12.")
+    lines.append("- `Stop %`, `Peso max %` y la entrada sugerida son referencias: el stop, el tamano y las ordenes los resuelve `review`.")
     lines.append(
         f"- Candidatos persistidos en `{report.candidates_path or 'state/candidates.json'}`; "
         "el JSON incluye metadatos y diff."
@@ -334,7 +377,11 @@ class ScreenReport:
         sizing: Mapping[str, float] | None = None,
         context: Mapping[str, object] | None = None,
         sma50: Mapping[str, float] | None = None,
+        tracking: Sequence[HorizonSummary] | None = None,
+        tracked_days: int = 0,
     ) -> None:
+        self.tracking = tuple(tracking or ())
+        self.tracked_days = tracked_days
         self.sma50 = dict(sma50) if sma50 is not None else {}
         self.sizing = dict(sizing) if sizing is not None else None
         self.context = dict(context) if context is not None else None

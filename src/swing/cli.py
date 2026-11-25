@@ -14,6 +14,7 @@ import json
 import sys
 import warnings
 from collections.abc import Mapping, Sequence
+from itertools import pairwise
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -29,6 +30,7 @@ from swing.adapters.config_loader import (
     load_watchlist,
 )
 from swing.adapters.data_yahoo import (
+    YahooDataProvider,
     provider_from_project,
     sectors_from,
     to_yahoo_symbol,
@@ -39,22 +41,27 @@ from swing.adapters.tradingeconomics import provider_from_project as te_provider
 from swing.adapters.universe import UniverseUnavailable, sp500_universe
 from swing.adapters.xtb_report import ReportFormatError, load_positions_report
 from swing.core import journal as decision_journal
+from swing.core import screen_journal
 from swing.core.analysis import Market
 from swing.core.calendar import SessionCalendar
 from swing.core.dataquality import sessions_to_earnings
 from swing.core.discovery import (
     DiscoveredCandidate,
+    apply_diversification,
     earnings_gate_rejection,
+    portfolio_correlation,
     rank_candidates,
     technical_survivors,
     theme_allowed,
 )
 from swing.core.frame import IndicatorFrame
+from swing.core.market import PriceSeries
 from swing.core.models import StrategyConfig, ThemesConfig, WatchlistConfig
 from swing.core.reasons import Reason
 from swing.core.report import PositionReport
 from swing.core.report import group_open as _group_open
 from swing.core.review import Order, build_orders, coverage_gaps, parse_notes, purchase_deviations, render_review
+from swing.core.screen_journal import HorizonSummary
 from swing.core.screen_report import ScreenReport, render_screen_report
 from swing.core.stats import StatsReport, render_stats_summary
 from swing.core.stats import render_stats as _render_stats
@@ -886,6 +893,10 @@ def _run_screener(
         frames, themes.themes, strategy, top=len(frames) or 1, fundamentals=fundamentals, min_score=threshold
     )
     blackout = strategy.gates.earnings_entry_blackout_sessions
+    correlations = _portfolio_correlations(
+        portfolio, provider, series, [c.ticker for c in result.candidates], today, strategy.screener.correlation_sessions
+    )
+    ranked = apply_diversification(result.candidates, correlations, strategy.screener.diversification_weight)
     candidates: list[DiscoveredCandidate] = []
     in_blackout: list[str] = []
     no_date: list[str] = []
@@ -911,7 +922,7 @@ def _run_screener(
         reentry_wait = v11_reentry_blocked(load_v11_closed(_ledger_path("v11_ledger.json")), today, v11_cfg)
         for ticker, left in sorted(reentry_wait.items()):
             typer.secho(f"R11: {ticker} salio por stop; faltan {left} sesiones para volver", fg=typer.colors.BLUE)
-    for candidate in result.candidates:
+    for candidate in ranked:
         if len(candidates) >= limit:
             break
         if candidate.ticker in reentry_wait or to_yahoo_symbol(candidate.ticker) in reentry_wait:
@@ -944,9 +955,9 @@ def _run_screener(
 
     typer.echo("")
     typer.echo(
-        "| score | fund | valor | calidad | crec | proy | upside% | cobert% | datos | RS% | earn (ses) | ADV MUSD | ticker | tema |"
+        "| score | fund | valor | calidad | crec | proy | upside% | cobert% | datos | RS% | earn (ses) | ADV MUSD | corr | ticker | tema |"
     )
-    typer.echo("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    typer.echo("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for candidate in candidates:
         sessions = to_earnings.get(candidate.ticker)
         earn = "-" if sessions is None else (f"{sessions} !" if sessions <= blackout else str(sessions))
@@ -955,7 +966,7 @@ def _run_screener(
             f"{_num(candidate.quality)} | {_num(candidate.growth)} | {_num(candidate.projections)} | "
             f"{_pct(candidate.target_upside)} | {_num(None if candidate.coverage is None else candidate.coverage * 100)} | "
             f"{candidate.data_quality} | {candidate.rs_percentile:.1f} | "
-            f"{earn} | {candidate.adv_usd / 1e6:.1f} | {candidate.ticker} | {candidate.theme} |"
+            f"{earn} | {candidate.adv_usd / 1e6:.1f} | {_num(candidate.correlation)} | {candidate.ticker} | {candidate.theme} |"
         )
     typer.echo("")
     typer.echo(
@@ -1009,6 +1020,9 @@ def _run_screener(
         "top": limit,
         "min_composite_score": threshold,
         "momentum_weight": strategy.screener.momentum_weight,
+        "diversification_weight": strategy.screener.diversification_weight,
+        "correlation_sessions": strategy.screener.correlation_sessions,
+        "value_mode": strategy.fundamentals.value_mode,
         "min_rs_percentile": strategy.screener.min_rs_percentile,
         "min_coverage": strategy.screener.min_coverage,
         "max_pct_above_sma50": strategy.screener.max_pct_above_sma50,
@@ -1031,6 +1045,7 @@ def _run_screener(
     typer.echo(f"Candidatos escritos en {path}")
     _echo_diff(diff)
 
+    tracking, tracked_days = _screen_tracking(provider, series, candidates, today, strategy.screener.track_horizons, offline)
     sizing, context = _screen_strategy_context(config_dir)
     config_hash = meta.get("config_hash")
     screen_report = ScreenReport(
@@ -1056,6 +1071,8 @@ def _run_screener(
         missing=missing,
         diff=diff,
         candidates_path=str(path),
+        tracking=tracking,
+        tracked_days=tracked_days,
         sizing=sizing,
         context=context,
         sma50={
@@ -1096,12 +1113,73 @@ def _candidate_payload(
             "fundamental_missing": list(c.fundamental_notes),
             "target_upside_pct": None if c.target_upside is None else round(c.target_upside * 100.0, 2),
             "close": round(c.close, 2),
+            "correlation": None if c.correlation is None else round(c.correlation, 2),
             "atr_pct": round(c.atr_pct, 2),
             "earnings_date": earnings[c.ticker].isoformat() if c.ticker in earnings else None,
             "earnings_sessions": to_earnings.get(c.ticker),
         }
         for c in candidates
     ]
+
+
+def _daily_returns(series: PriceSeries) -> dict[dt.date, float]:
+    return {b.date: b.close / a.close - 1.0 for a, b in pairwise(series.bars) if a.close > 0.0}
+
+
+def _portfolio_correlations(
+    portfolio: Path | None,
+    provider: YahooDataProvider,
+    series: Mapping[str, PriceSeries],
+    tickers: Sequence[str],
+    today: dt.date,
+    sessions: int,
+) -> dict[str, float]:
+    """Correlacion de cada candidato con la cartera actual (retornos diarios ponderados por valor, ultimas ``sessions``)."""
+    path = portfolio if portfolio is not None else _newest_report_or_none(_report_dir())
+    if path is None or not path.is_file():
+        return {}
+    try:
+        model = load_positions_report(path)
+    except (ReportFormatError, OSError):
+        return {}
+    weights: dict[str, float] = {}
+    for lot in model.lots:
+        key = to_yahoo_symbol(lot.ticker)
+        weights[key] = weights.get(key, 0.0) + lot.value_clp
+    if not weights:
+        return {}
+    missing = [t for t in weights if t not in series]
+    fetched, _ = _collect_series(provider, missing, today - dt.timedelta(days=BACKTEST_WARMUP_DAYS), today)
+    held = {t: _daily_returns(s) for t in weights if (s := series.get(t) or fetched.get(t)) is not None}
+    return portfolio_correlation(weights, held, {t: _daily_returns(series[t]) for t in tickers if t in series}, sessions)
+
+
+def _screen_tracking(
+    provider: YahooDataProvider,
+    series: Mapping[str, PriceSeries],
+    candidates: Sequence[DiscoveredCandidate],
+    today: dt.date,
+    horizons: Sequence[int],
+    offline: bool,
+) -> tuple[list[HorizonSummary], int]:
+    """Guarda el top de hoy (si no es ``--offline``) y resume que paso con los anteriores contra el SPY."""
+    path = _ledger_path("diario_screen.jsonl")
+    entries = load_journal(path)
+    if not offline and candidates:
+        entries = screen_journal.merge(entries, screen_journal.make_entries(today, candidates))
+        save_journal(path, entries)
+    if not entries:
+        return [], 0
+    wanted = sorted({str(e.get("ticker")) for e in entries} | {"SPY"})
+    missing = [t for t in wanted if t not in series]
+    fetched, _ = _collect_series(provider, missing, today - dt.timedelta(days=BACKTEST_WARMUP_DAYS), today)
+    prices: dict[str, dict[dt.date, float]] = {}
+    for ticker in wanted:
+        bars = series.get(ticker) or fetched.get(ticker)
+        if bars is not None:
+            prices[ticker] = {b.date: b.close for b in bars}
+    summary = screen_journal.outcomes(entries, prices, horizons=horizons, today=today)
+    return summary, len({str(e.get("date")) for e in entries})
 
 
 def _candidate_rows(path: Path) -> list[dict[str, object]]:

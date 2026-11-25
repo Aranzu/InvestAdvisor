@@ -135,7 +135,7 @@ Solo lo que no existe o no se pudo abrir tras intentarlo (di qué intentaste).
 ## 6. Compras (solo si el usuario las pide o hay caja y cupo)
 - Bloqueadas si: más de 12 posiciones, pérdida en estrés > 30 %, factor (30 %) o tema (25 %) sobre su tope o
   modo defensivo (caída ≥ 15 %). Con SPY bajo su SMA200 se puede comprar con la mitad del riesgo.
-- `swing screen --top 10` (lento; ya incluye el estado de la cartera, stop y peso máximo por candidato y los instrumentos de núcleo y defensivo). Para cada candidato: tesis en 2 líneas y qué la invalida,
+- `swing screen --top 10` (lento; ya incluye el estado de la cartera, stop y peso máximo por candidato, correlación con la cartera, seguimiento de top anteriores y los instrumentos de núcleo y defensivo; el orden del ranking no está validado: dilo, y avisa si varios candidatos son del mismo sector). Para cada candidato: tesis en 2 líneas y qué la invalida,
   stop duro, tamaño (1 % ÷ distancia al stop, ≤ 8 %; la mitad con SPY bajo su SMA200), earnings (sin reporte en ≤ 5 sesiones).
 
 ## 7. Entregar (conclusión primero, corto)

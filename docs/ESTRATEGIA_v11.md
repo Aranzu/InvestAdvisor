@@ -44,10 +44,19 @@ previas a v11, el precio de la primera sesion v11 (se fija una sola vez y el sto
 
 ## Capa 2. Seleccion (`swing screen`)
 - **Calidad:** F-Score de Piotroski >= 7 con al menos 7 de 9 senales calculables (datos anuales de Yahoo,
-  `core/piotroski.py`), margen operativo > 0 y FCF del ultimo trimestre > 0. Un F-Score no calculable se rechaza.
+  `core/piotroski.py`), margen operativo > 0 y FCF de los ultimos 12 meses > 0 (el del ultimo trimestre solo si faltan
+  trimestres). Un F-Score no calculable se rechaza.
   Simplificaciones: ROA con activos del mismo cierre y apalancamiento = deuda de largo plazo / activos.
 - **Momentum 12-1:** retorno a 252 ruedas sin las ultimas 21, percentil >= 67 en el universo.
 - **Tecnico y liquidez:** precio sobre la SMA200, extension sobre la SMA50 <= 20 %, liquidez y precio minimos.
+- **Ranking** (cambio 2026-11-24, `config/strategy.yaml`): score = 85 % fundamental + 15 % diversificacion. Fundamental: valor 30 %
+  (P/E a futuro contra la mediana de su sector entre los que pasan el tecnico, y FCF de 12 meses sobre capitalizacion, que no se
+  calcula si la moneda de los estados difiere de la de cotizacion), calidad 35 %, crecimiento 25 % y analistas 10 %. El momentum
+  solo filtra, no suma. Diversificacion = 100 x (1 - correlacion positiva) de los retornos diarios del candidato con tu cartera en
+  60 sesiones. **Sin validar:** no hay evidencia de que este orden rinda mas que el anterior; comparar con un sector no corrige un
+  maximo de ciclo del sector entero.
+- **Seguimiento:** cada corrida con red guarda el top en `state/diario_screen.jsonl`; el informe muestra su retorno a 20 y 60
+  sesiones contra el SPY (precio, sin dividendos). Es la forma de decidir con datos si el ranking sirve.
 - **Mercado:** SPY bajo su SMA200 ya **no bloquea** las compras: entran con la mitad del riesgo (`regime_mode: scale`). El
   backtest de cartera mostro que bloquear no ayuda al satelite (-3 puntos de retorno anual sin menor caida maxima) y
   que comprar a medio riesgo mejora el peor ano de 12 meses; la prueba no incluye 2008 y tiene sesgo de supervivencia.

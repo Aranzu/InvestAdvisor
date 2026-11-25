@@ -40,7 +40,7 @@ SUMMARY_CHARS = 600
 
 #: Version del formato cacheado. Se sube cuando cambia la normalizacion de un
 #: campo, para que lo guardado con la regla vieja no se lea como vigente.
-CACHE_SCHEMA = 6
+CACHE_SCHEMA = 7
 
 
 def yfinance_info(symbol: str) -> Mapping[str, object] | None:
@@ -291,6 +291,8 @@ def _merge_quarterly(ticker: object, merged: dict[str, object]) -> None:
         merged["_fcf_last_q"] = fcf[-1]
     if len(fcf) >= 2:
         merged["_fcf_prior_q"] = fcf[-2]
+    if len(fcf) >= 4:
+        merged["_fcf_ttm"] = sum(fcf[-4:])
     if len(net_debt) >= 1:
         merged["_net_debt"] = net_debt[-1]
     if len(net_debt) >= 2:
@@ -893,6 +895,8 @@ def fundamentals_from_info(
         as_of=today,
         source=source,
         sector=_text(info, "sector"),
+        currency=_text(info, "currency"),
+        financial_currency=_text(info, "financialCurrency"),
         industry=_text(info, "industry"),
         business_summary=summary,
         market_cap=_num(info, "marketCap"),
@@ -921,6 +925,7 @@ def fundamentals_from_info(
         revenue_growth_estimate=_num(info, "_revenue_growth_next_year"),
         fcf_last_q=_num(info, "_fcf_last_q"),
         fcf_prior_q=_num(info, "_fcf_prior_q"),
+        fcf_ttm=_num(info, "_fcf_ttm"),
         net_debt=_num(info, "_net_debt"),
         net_debt_change=_num(info, "_net_debt_change"),
         f_score=_int(info, "_f_score"),
@@ -969,6 +974,8 @@ def _payload(f: Fundamentals, history: Sequence[Mapping[str, object]] = ()) -> d
         "as_of": f.as_of.isoformat(),
         "source": f.source,
         "sector": f.sector,
+        "currency": f.currency,
+        "financial_currency": f.financial_currency,
         "industry": f.industry,
         "business_summary": f.business_summary,
         "market_cap": f.market_cap,
@@ -997,6 +1004,7 @@ def _payload(f: Fundamentals, history: Sequence[Mapping[str, object]] = ()) -> d
         "revenue_growth_estimate": f.revenue_growth_estimate,
         "fcf_last_q": f.fcf_last_q,
         "fcf_prior_q": f.fcf_prior_q,
+        "fcf_ttm": f.fcf_ttm,
         "net_debt": f.net_debt,
         "net_debt_change": f.net_debt_change,
         "f_score": f.f_score,
@@ -1074,6 +1082,8 @@ def _from_payload(data: Mapping[str, object]) -> Fundamentals:
         as_of=as_of,
         source=str(data.get("source", "cache")),
         sector=text("sector"),
+        currency=text("currency"),
+        financial_currency=text("financial_currency"),
         industry=text("industry"),
         business_summary=text("business_summary"),
         market_cap=num("market_cap"),
@@ -1102,6 +1112,7 @@ def _from_payload(data: Mapping[str, object]) -> Fundamentals:
         revenue_growth_estimate=num("revenue_growth_estimate"),
         fcf_last_q=num("fcf_last_q"),
         fcf_prior_q=num("fcf_prior_q"),
+        fcf_ttm=num("fcf_ttm"),
         net_debt=num("net_debt"),
         net_debt_change=num("net_debt_change"),
         f_score=_whole(data.get("f_score")),

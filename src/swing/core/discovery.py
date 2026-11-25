@@ -19,8 +19,12 @@ screener se comporta como antes: ordena por fuerza relativa.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+import datetime as dt
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from statistics import median
+
+import numpy as np
 
 from swing.core.frame import IndicatorFrame, relative_strength_percentiles
 from swing.core.fundamentals import Fundamentals, check_fundamentals, score_fundamentals
@@ -58,6 +62,8 @@ class DiscoveredCandidate:
     fundamental_notes: tuple[str, ...] = ()
     data_quality: str = "sin_datos"
     """``ok`` con cobertura suficiente, ``sin_datos`` si no hubo fundamentales."""
+    correlation: float | None = None
+    """Correlacion de retornos diarios con la cartera actual (``None`` sin cartera o sin historia)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +109,7 @@ def rank_candidates(
     if not pre:
         return DiscoveryResult(candidates=(), evaluated=len(frames), kept=0, rejected=())
 
+    sector_pe = sector_medians(pre, themes, fundamentals, strategy.fundamentals.min_sector_peers) if fundamentals else {}
     scored = 0
     candidates: list[DiscoveredCandidate] = []
     for ticker, momentum, close, adv_usd, atr_pct in pre:
@@ -116,7 +123,9 @@ def rank_candidates(
             atr_pct=atr_pct,
         )
         if fundamentals is not None:
-            candidate, rejections = _apply_fundamentals(candidate, fundamentals.get(ticker), strategy)
+            candidate, rejections = _apply_fundamentals(
+                candidate, fundamentals.get(ticker), strategy, sector_pe.get(candidate.theme, sector_pe.get(""))
+            )
             if rejections:
                 rejected.append(RejectedCandidate(ticker=ticker, reasons=rejections))
                 continue
@@ -145,6 +154,82 @@ def rank_candidates(
         rejected=tuple(rejected),
         scored=scored,
     )
+
+
+def sector_medians(
+    pre: Sequence[tuple[str, float, float, float, float]],
+    themes: Mapping[str, str],
+    fundamentals: Mapping[str, Fundamentals],
+    min_peers: int,
+) -> dict[str, float]:
+    """Mediana del P/E a futuro (solo positivos) por sector entre los que pasan el tecnico; ``""`` = todo el grupo.
+
+    Un sector con menos de ``min_peers`` datos no tiene mediana propia: usa la del grupo.
+    """
+    by_theme: dict[str, list[float]] = {}
+    every: list[float] = []
+    for ticker, *_ in pre:
+        f = fundamentals.get(ticker)
+        if f is None or f.forward_pe is None or f.forward_pe <= 0.0:
+            continue
+        every.append(f.forward_pe)
+        by_theme.setdefault(themes.get(ticker, DEFAULT_THEME), []).append(f.forward_pe)
+    out = {theme: float(median(values)) for theme, values in by_theme.items() if len(values) >= min_peers}
+    if every:
+        out[""] = float(median(every))
+    return out
+
+
+def apply_diversification(
+    candidates: Sequence[DiscoveredCandidate],
+    correlations: Mapping[str, float],
+    weight: float,
+) -> list[DiscoveredCandidate]:
+    """Mezcla el score con la diversificacion (``100 x (1 - max(0, correlacion))``) y reordena.
+
+    Sin correlacion para un candidato su score no cambia (no se premia ni castiga lo que no se pudo medir).
+    """
+    out: list[DiscoveredCandidate] = []
+    for candidate in candidates:
+        corr = correlations.get(candidate.ticker)
+        composite = candidate.composite
+        if corr is not None and composite is not None and weight > 0.0:
+            composite = (1.0 - weight) * composite + weight * 100.0 * (1.0 - max(0.0, min(1.0, corr)))
+        out.append(replace(candidate, composite=composite, correlation=corr))
+    if weight > 0.0:
+        out.sort(key=lambda c: (-(c.composite if c.composite is not None else -1.0), -c.rs_percentile, c.ticker))
+    return out
+
+
+def portfolio_correlation(
+    weights: Mapping[str, float],
+    held: Mapping[str, Mapping[dt.date, float]],
+    candidates: Mapping[str, Mapping[dt.date, float]],
+    sessions: int,
+    *,
+    min_overlap: int = 30,
+) -> dict[str, float]:
+    """Correlacion de Pearson de cada candidato con el retorno diario ponderado de la cartera en las ultimas ``sessions`` fechas.
+
+    En cada fecha pesan solo las posiciones con dato (renormalizadas). Menos de ``min_overlap`` fechas comunes: sin cifra.
+    """
+    days = sorted({d for returns in held.values() for d in returns})[-sessions:]
+    portfolio: dict[dt.date, float] = {}
+    for day in days:
+        present = [(weights[t], held[t][day]) for t in held if day in held[t] and weights.get(t, 0.0) > 0.0]
+        total = sum(w for w, _ in present)
+        if total > 0.0:
+            portfolio[day] = sum(w * r for w, r in present) / total
+    out: dict[str, float] = {}
+    for ticker, returns in candidates.items():
+        common = [d for d in portfolio if d in returns]
+        if len(common) < min_overlap:
+            continue
+        x = np.array([portfolio[d] for d in common])
+        y = np.array([returns[d] for d in common])
+        if x.std() > 0.0 and y.std() > 0.0:
+            out[ticker] = float(np.corrcoef(x, y)[0, 1])
+    return out
 
 
 def _one_per_company(
@@ -268,6 +353,7 @@ def _apply_fundamentals(
     candidate: DiscoveredCandidate,
     f: Fundamentals | None,
     strategy: StrategyConfig,
+    sector_pe: float | None = None,
 ) -> tuple[DiscoveredCandidate, tuple[Rejected, ...]]:
     """Puertas + score fundamentales sobre un candidato ya prefiltrado."""
     config = strategy.fundamentals
@@ -281,7 +367,7 @@ def _apply_fundamentals(
     gate = check_fundamentals(f, candidate.close, config)
     if gate.rejections:
         return candidate, gate.rejections
-    score = score_fundamentals(f, candidate.close, config)
+    score = score_fundamentals(f, candidate.close, config, sector_pe)
     if score.composite is not None and score.coverage < strategy.screener.min_coverage:
         return candidate, (
             Rejected(

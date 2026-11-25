@@ -339,6 +339,13 @@ class FundamentalsConfig(StrictModel):
     sin score (``False``). ``require_target`` exige objetivo de analistas.
     """
 
+    value_mode: Literal["absolute", "sector"] = "absolute"
+    """``sector``: el valor compara el P/E con la mediana de su sector y suma el rendimiento de FCF de 12 meses."""
+    rel_pe_good: float = Field(default=0.7, gt=0.0)
+    rel_pe_bad: float = Field(default=1.5, gt=0.0)
+    fcf_yield_good: float = 0.08
+    fcf_yield_bad: float = 0.0
+    min_sector_peers: int = Field(default=3, ge=1, le=100)
     max_forward_pe: float | None = Field(default=None, gt=0.0)
     max_trailing_pe: float | None = Field(default=None, gt=0.0)
     max_price_to_book: float | None = Field(default=None, gt=0.0)
@@ -382,6 +389,10 @@ class ScreenerConfig(StrictModel):
     min_composite_score: float = Field(ge=0.0, le=100.0)
     require_fundamentals: bool
     momentum_weight: float = Field(default=0.0, ge=0.0, le=1.0)
+    diversification_weight: float = Field(default=0.0, ge=0.0, le=1.0)
+    """Peso de la diversificacion en el score: premia la baja correlacion del candidato con tu cartera."""
+    correlation_sessions: int = Field(default=60, ge=20, le=500)
+    track_horizons: list[int] = Field(default_factory=lambda: [20, 60])
     min_rs_percentile: float | None = Field(default=None, ge=0.0, le=100.0)
     min_coverage: float = Field(default=0.5, ge=0.0, le=1.0)
     """Cobertura minima de campos fundamentales (0..1). Bajo ese piso el candidato

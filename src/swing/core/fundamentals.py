@@ -66,6 +66,11 @@ class Fundamentals:
     # V1: deterioro de tesis con los ultimos dos trimestres reportados.
     fcf_last_q: float | None = None
     fcf_prior_q: float | None = None
+    fcf_ttm: float | None = None
+    """Flujo de caja libre de los ultimos 12 meses (suma de 4 trimestres)."""
+    currency: str | None = None
+    financial_currency: str | None = None
+    """Moneda de cotizacion y de los estados financieros: si difieren, FCF / capitalizacion no se calcula."""
     net_debt: float | None = None
     net_debt_change: float | None = None
     f_score: int | None = None
@@ -244,7 +249,9 @@ def _pe_score(pe: float | None, good: float, bad: float) -> float | None:
 NEUTRAL_BLOCK = 0.5
 
 
-def score_fundamentals(f: Fundamentals, price: float, config: FundamentalsConfig) -> FundamentalScore:
+def score_fundamentals(
+    f: Fundamentals, price: float, config: FundamentalsConfig, sector_pe: float | None = None
+) -> FundamentalScore:
     """Calcula el score compuesto a partir de las anclas de config.
 
     Un bloque sin ningun dato cuenta como neutro (``NEUTRAL_BLOCK``) con su peso
@@ -260,12 +267,16 @@ def score_fundamentals(f: Fundamentals, price: float, config: FundamentalsConfig
     debt_to_equity = None if distorted else f.debt_to_equity
     return_on_equity = None if distorted else f.return_on_equity
 
-    value = _mean(
-        [
-            _pe_score(f.forward_pe, a.forward_pe_good, a.forward_pe_bad),
-            _lower_better(price_to_book, a.pb_good, a.pb_bad),
-        ]
-    )
+    pe_component = _pe_score(f.forward_pe, a.forward_pe_good, a.forward_pe_bad)
+    fcf_yield_component = None
+    if config.value_mode == "sector":
+        if f.forward_pe is not None and sector_pe is not None and sector_pe > 0.0:
+            relative = f.forward_pe / sector_pe
+            pe_component = 0.0 if f.forward_pe <= 0.0 else _lower_better(relative, config.rel_pe_good, config.rel_pe_bad)
+        same_currency = f.currency is None or f.financial_currency is None or f.currency == f.financial_currency
+        if same_currency and f.fcf_ttm is not None and f.market_cap is not None and f.market_cap > 0.0:
+            fcf_yield_component = _higher_better(f.fcf_ttm / f.market_cap, config.fcf_yield_good, config.fcf_yield_bad)
+    value = _mean([pe_component, fcf_yield_component, _lower_better(price_to_book, a.pb_good, a.pb_bad)])
     quality = _mean(
         [
             _higher_better(return_on_equity, a.roe_good, a.roe_bad),
@@ -443,8 +454,11 @@ def check_fundamentals(
     under(f.profit_margin, config.min_profit_margin, "profit_margin")
     under(f.revenue_growth, config.min_revenue_growth, "revenue_growth")
     under(f.operating_margin, config.min_operating_margin, "operating_margin")
-    if config.require_positive_fcf and f.fcf_last_q is not None and f.fcf_last_q <= 0.0:
-        out.add(Reason.FUNDAMENTAL_GRADE, f"FCF del ultimo trimestre {f.fcf_last_q:,.0f} no es positivo")
+    if config.require_positive_fcf:
+        # 12 meses si hay cuatro trimestres (un trimestre suelto es ruidoso); si no, el ultimo.
+        fcf, label = (f.fcf_ttm, "de 12 meses") if f.fcf_ttm is not None else (f.fcf_last_q, "del ultimo trimestre")
+        if fcf is not None and fcf <= 0.0:
+            out.add(Reason.FUNDAMENTAL_GRADE, f"FCF {label} {fcf:,.0f} no es positivo")
     if config.min_f_score is not None:
         if f.f_score is None or f.f_score_computed is None or f.f_score_computed < config.min_f_score_computed:
             out.add(
