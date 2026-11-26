@@ -20,6 +20,9 @@ regime:
   vix_1m_min_pct: 40
   suspicious_1m_abs_pct: 40
   suspicious_sma_band: [0.5, 2.0]
+  # El VIX salta 40-100 % en un mes en cualquier susto: limites propios (los de acciones apagaban sus senales).
+  vix_suspicious_1m_abs_pct: 200
+  vix_suspicious_sma_band: [0.4, 5.0]
   near_threshold_pp: 1
 
 gates:

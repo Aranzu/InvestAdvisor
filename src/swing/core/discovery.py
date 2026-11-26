@@ -109,7 +109,7 @@ def rank_candidates(
     if not pre:
         return DiscoveryResult(candidates=(), evaluated=len(frames), kept=0, rejected=())
 
-    sector_pe = sector_medians(pre, themes, fundamentals, strategy.fundamentals.min_sector_peers) if fundamentals else {}
+    peers = peer_medians(pre, themes, fundamentals, strategy.fundamentals.min_sector_peers) if fundamentals else {}
     scored = 0
     candidates: list[DiscoveredCandidate] = []
     for ticker, momentum, close, adv_usd, atr_pct in pre:
@@ -123,9 +123,7 @@ def rank_candidates(
             atr_pct=atr_pct,
         )
         if fundamentals is not None:
-            candidate, rejections = _apply_fundamentals(
-                candidate, fundamentals.get(ticker), strategy, sector_pe.get(candidate.theme, sector_pe.get(""))
-            )
+            candidate, rejections = _apply_fundamentals(candidate, fundamentals.get(ticker), strategy, peers.get(ticker))
             if rejections:
                 rejected.append(RejectedCandidate(ticker=ticker, reasons=rejections))
                 continue
@@ -156,16 +154,18 @@ def rank_candidates(
     )
 
 
-def sector_medians(
+def peer_medians(
     pre: Sequence[tuple[str, float, float, float, float]],
     themes: Mapping[str, str],
     fundamentals: Mapping[str, Fundamentals],
     min_peers: int,
-) -> dict[str, float]:
-    """Mediana del P/E a futuro (solo positivos) por sector entre los que pasan el tecnico; ``""`` = todo el grupo.
+) -> dict[str, tuple[float, bool]]:
+    """``(P/E mediano de referencia, es de su industria)`` por ticker, entre los que pasan el tecnico.
 
-    Un sector con menos de ``min_peers`` datos no tiene mediana propia: usa la del grupo.
+    Referencia: la mediana de su **industria** si tiene ``min_peers`` datos; si no, la de su sector (o la de todo el grupo)
+    y se marca que no son pares directos. Solo cuentan P/E a futuro positivos.
     """
+    by_industry: dict[str, list[float]] = {}
     by_theme: dict[str, list[float]] = {}
     every: list[float] = []
     for ticker, *_ in pre:
@@ -174,9 +174,19 @@ def sector_medians(
             continue
         every.append(f.forward_pe)
         by_theme.setdefault(themes.get(ticker, DEFAULT_THEME), []).append(f.forward_pe)
-    out = {theme: float(median(values)) for theme, values in by_theme.items() if len(values) >= min_peers}
-    if every:
-        out[""] = float(median(every))
+        if f.industry:
+            by_industry.setdefault(f.industry, []).append(f.forward_pe)
+    if not every:
+        return {}
+    out: dict[str, tuple[float, bool]] = {}
+    for ticker, *_ in pre:
+        f = fundamentals.get(ticker)
+        industry = by_industry.get(f.industry or "", []) if f is not None else []
+        if len(industry) >= min_peers:
+            out[ticker] = (float(median(industry)), True)
+            continue
+        theme = by_theme.get(themes.get(ticker, DEFAULT_THEME), [])
+        out[ticker] = (float(median(theme if len(theme) >= min_peers else every)), False)
     return out
 
 
@@ -353,7 +363,7 @@ def _apply_fundamentals(
     candidate: DiscoveredCandidate,
     f: Fundamentals | None,
     strategy: StrategyConfig,
-    sector_pe: float | None = None,
+    peer: tuple[float, bool] | None = None,
 ) -> tuple[DiscoveredCandidate, tuple[Rejected, ...]]:
     """Puertas + score fundamentales sobre un candidato ya prefiltrado."""
     config = strategy.fundamentals
@@ -367,7 +377,8 @@ def _apply_fundamentals(
     gate = check_fundamentals(f, candidate.close, config)
     if gate.rejections:
         return candidate, gate.rejections
-    score = score_fundamentals(f, candidate.close, config, sector_pe)
+    sector_pe, same_industry = peer if peer is not None else (None, True)
+    score = score_fundamentals(f, candidate.close, config, sector_pe, same_industry)
     if score.composite is not None and score.coverage < strategy.screener.min_coverage:
         return candidate, (
             Rejected(

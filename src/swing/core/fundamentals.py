@@ -250,7 +250,11 @@ NEUTRAL_BLOCK = 0.5
 
 
 def score_fundamentals(
-    f: Fundamentals, price: float, config: FundamentalsConfig, sector_pe: float | None = None
+    f: Fundamentals,
+    price: float,
+    config: FundamentalsConfig,
+    sector_pe: float | None = None,
+    same_industry: bool = True,
 ) -> FundamentalScore:
     """Calcula el score compuesto a partir de las anclas de config.
 
@@ -272,7 +276,13 @@ def score_fundamentals(
     if config.value_mode == "sector":
         if f.forward_pe is not None and sector_pe is not None and sector_pe > 0.0:
             relative = f.forward_pe / sector_pe
-            pe_component = 0.0 if f.forward_pe <= 0.0 else _lower_better(relative, config.rel_pe_good, config.rel_pe_bad)
+            if f.forward_pe <= 0.0:
+                pe_component = 0.0
+            else:
+                against_peers = _lower_better(relative, config.rel_pe_good, config.rel_pe_bad)
+                # Sin pares de su industria, la referencia es un sector que mezcla negocios distintos: pesa la mitad y
+                # la otra mitad es el P/E absoluto.
+                pe_component = against_peers if same_industry else _mean([against_peers, pe_component])
         same_currency = f.currency is None or f.financial_currency is None or f.currency == f.financial_currency
         if same_currency and f.fcf_ttm is not None and f.market_cap is not None and f.market_cap > 0.0:
             fcf_yield_component = _higher_better(f.fcf_ttm / f.market_cap, config.fcf_yield_good, config.fcf_yield_bad)

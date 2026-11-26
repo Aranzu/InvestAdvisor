@@ -40,7 +40,7 @@ SUMMARY_CHARS = 600
 
 #: Version del formato cacheado. Se sube cuando cambia la normalizacion de un
 #: campo, para que lo guardado con la regla vieja no se lea como vigente.
-CACHE_SCHEMA = 7
+CACHE_SCHEMA = 8
 
 
 def yfinance_info(symbol: str) -> Mapping[str, object] | None:
@@ -89,6 +89,9 @@ def yfinance_info(symbol: str) -> Mapping[str, object] | None:
     _merge_annual(ticker, merged)
     _merge_earnings(ticker, merged)
     _merge_primary_document(ticker, merged)
+    alternate = _FILINGS_ALIAS.get(symbol.upper())
+    if alternate is not None and "_last_report_url" not in merged:
+        _merge_primary_document(yf.Ticker(alternate), merged)
     return merged
 
 
@@ -287,6 +290,7 @@ def _merge_quarterly(ticker: object, merged: dict[str, object]) -> None:
         if len(alternative_debt) > len(net_debt):
             net_debt = alternative_debt
 
+    fcf = _standalone_last_quarter(cashflow, fcf, _num(merged, "operatingCashflow"))
     if len(fcf) >= 1:
         merged["_fcf_last_q"] = fcf[-1]
     if len(fcf) >= 2:
@@ -324,6 +328,9 @@ def _merge_quarterly(ticker: object, merged: dict[str, object]) -> None:
     merged["_oper_margin_last_q"] = margin_last
     merged["_margin_period"] = last.isoformat()
     merged["_margin_basis"] = "GAAP trimestral"
+    newer = _newer_quarter(merged.get("mostRecentQuarter"), last)
+    if newer is not None:
+        merged["_margin_basis"] = f"GAAP trimestral ATRASADO (hasta {last}; Yahoo no publica aun el trimestre al {newer})"
     if last in net_income:
         profit_last = net_income[last] / revenue[last]
         merged["_profit_margin_last_q"] = profit_last
@@ -334,6 +341,57 @@ def _merge_quarterly(ticker: object, merged: dict[str, object]) -> None:
     if year is not None and revenue[year] != 0.0:
         margin_year = operating[year] / revenue[year]
         merged["_oper_margin_yoy_bps"] = (margin_last - margin_year) * 10_000.0
+
+
+#: Diferencia relativa tolerada al comparar la suma de trimestres con el flujo operativo TTM que publica Yahoo.
+_TTM_TOLERANCE = 0.005
+
+#: Dias entre el ultimo estado trimestral y ``mostRecentQuarter`` desde los que el estado se considera atrasado.
+_STALE_QUARTER_DAYS = 45
+
+
+def _cumulated_quarters(ocf: Mapping[dt.date, float], reported_ttm: float | None) -> list[dt.date]:
+    """Trimestres que la ultima columna trae sumados (Yahoo a veces publica el acumulado del ano como un trimestre).
+
+    Si la suma de los cuatro ultimos no cuadra con el flujo operativo TTM, pero cuadra al restar los 1-3 anteriores, esos
+    estan contados dos veces: la ultima columna es un acumulado de 6, 9 o 12 meses. Sin esa explicacion exacta no se toca nada.
+    """
+    days = sorted(ocf)[-4:]
+    if len(days) < 4 or reported_ttm is None or reported_ttm == 0.0:
+        return []
+    total = sum(ocf[day] for day in days)
+    if abs(total - reported_ttm) <= _TTM_TOLERANCE * abs(reported_ttm):
+        return []
+    for count in (1, 2, 3):
+        prior = days[-1 - count : -1]
+        if abs(total - sum(ocf[day] for day in prior) - reported_ttm) <= _TTM_TOLERANCE * abs(reported_ttm):
+            return prior
+    return []
+
+
+def _standalone_last_quarter(cashflow: Any, fcf: list[float], reported_ttm: float | None) -> list[float]:
+    """Serie de FCF con el ultimo trimestre desacumulado cuando venia sumado a los anteriores."""
+    ocf = _dated_series(cashflow, ("Operating Cash Flow", "Cash Flow From Continuing Operating Activities"))
+    prior = _cumulated_quarters(ocf, reported_ttm)
+    if not prior:
+        return fcf
+    dated = _dated_series(cashflow, ("Free Cash Flow",))
+    last = max(ocf)
+    if not dated or max(dated) != last or any(day not in dated for day in prior):
+        return []  # sabemos que el dato esta acumulado y no se puede separar: mejor sin cifra
+    dated[last] -= sum(dated[day] for day in prior)
+    return [dated[day] for day in sorted(dated)]
+
+
+def _newer_quarter(most_recent: object, last: dt.date) -> dt.date | None:
+    """Cierre del trimestre mas nuevo que Yahoo declara si el estado publicado quedo atras."""
+    if isinstance(most_recent, bool) or not isinstance(most_recent, (int, float)):
+        return None
+    try:
+        day = dt.datetime.fromtimestamp(float(most_recent), tz=dt.UTC).date()
+    except (OverflowError, OSError, ValueError):
+        return None
+    return day if (day - last).days > _STALE_QUARTER_DAYS else None
 
 
 def _frame(ticker: object, attribute: str) -> Any:
@@ -566,6 +624,9 @@ def _merge_earnings(ticker: object, merged: dict[str, object]) -> None:
 
 #: Ventana (dias) para ligar un documento al reporte de resultados: un 8-K/6-K sale el dia del
 #: reporte o poco despues; el 10-Q/10-K, hasta ~2 meses despues.
+#: Clases de accion cuyas presentaciones ante la SEC Yahoo publica solo bajo la otra clase.
+_FILINGS_ALIAS = {"GOOGL": "GOOG"}
+
 _FILING_WINDOW_DAYS = {"8-K": (1, 5), "6-K": (1, 5), "10-Q": (1, 75), "10-K": (1, 75)}
 
 
@@ -613,6 +674,10 @@ def _merge_primary_document(ticker: object, merged: dict[str, object]) -> None:
         form = str(filing.get("type") or "").strip().upper()
         exhibits = filing.get("exhibits")
         url: object = None
+        body_only = False
+        # Un 8-K con consentimiento del auditor (EX-23) es una reexpresion de estados, no el comunicado de resultados.
+        if form == "8-K" and isinstance(exhibits, dict) and any(str(key).upper().startswith("EX-23") for key in exhibits):
+            continue
         if form in {"10-Q", "10-K"} and isinstance(exhibits, dict):
             url = exhibits.get(form)
         elif form in {"8-K", "6-K"} and isinstance(exhibits, dict):
@@ -620,6 +685,9 @@ def _merge_primary_document(ticker: object, merged: dict[str, object]) -> None:
                 if exhibits.get(key):
                     url = exhibits[key]
                     break
+            # Emisores extranjeros que publican los resultados en el cuerpo del 6-K (sin exhibit 99).
+            if url is None and form == "6-K" and report_day is not None:
+                url, body_only = exhibits.get("6-K"), True
         if not isinstance(url, str) or not url:
             continue
         day = _filing_day(filing)
@@ -634,7 +702,9 @@ def _merge_primary_document(ticker: object, merged: dict[str, object]) -> None:
         delta = (day - report_day).days
         if -before <= delta <= after:
             # 8-K/6-K antes que 10-Q/10-K (rank 0), y mas cerca de la fecha primero.
-            rank = 0 if form in {"8-K", "6-K"} else 1
+            if body_only and abs(delta) > 1:
+                continue
+            rank = 2 if body_only else 0 if form in {"8-K", "6-K"} else 1
             matches.append((rank, abs(delta), url, form, day))
     if not matches:
         return

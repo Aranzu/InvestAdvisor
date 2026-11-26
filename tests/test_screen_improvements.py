@@ -12,8 +12,8 @@ from swing.core import screen_journal
 from swing.core.discovery import (
     DiscoveredCandidate,
     apply_diversification,
+    peer_medians,
     portfolio_correlation,
-    sector_medians,
 )
 from swing.core.fundamentals import Fundamentals, check_fundamentals, score_fundamentals
 from swing.core.screen_report import ScreenReport, render_screen_report
@@ -63,12 +63,23 @@ def test_puerta_de_fcf_usa_doce_meses_si_existen() -> None:
     assert any("FCF de 12 meses" in r.detail for r in malo.rejections)
 
 
-def test_mediana_por_sector_con_respaldo_del_grupo() -> None:
+def test_mediana_por_industria_con_respaldo_del_sector_y_del_grupo() -> None:
     pe = {"A": 10.0, "B": 20.0, "C": 30.0, "D": 100.0, "E": -5.0}
+    industry = {"A": "bancos", "B": "bancos", "C": "pagos", "D": "otra", "E": "otra"}
     pre = [(t, 0.0, 0.0, 0.0, 0.0) for t in pe]
     themes = {"A": "x", "B": "x", "C": "x", "D": "y", "E": "y"}
-    out = sector_medians(pre, themes, {t: _fund(t, forward_pe=v) for t, v in pe.items()}, 3)
-    assert out == {"x": 20.0, "": 25.0}
+    funds = {t: _fund(t, forward_pe=v, industry=industry[t]) for t, v in pe.items()}
+    out = peer_medians(pre, themes, funds, 2)
+    assert out["A"] == (15.0, True)
+    assert out["C"] == (20.0, False)  # sin pares en pagos: mediana del sector
+    assert out["D"] == (25.0, False)  # sector sin pares suficientes: todo el grupo
+
+
+def test_sin_pares_de_industria_el_sector_pesa_solo_la_mitad() -> None:
+    directo = score_fundamentals(_fund(forward_pe=24.0), 100.0, SECTOR, sector_pe=12.0, same_industry=True).value
+    mezclado = score_fundamentals(_fund(forward_pe=24.0), 100.0, SECTOR, sector_pe=12.0, same_industry=False).value
+    assert directo == 0.0
+    assert mezclado is not None and mezclado > 0.0
 
 
 def test_diversificacion_reordena_y_no_toca_lo_no_medido() -> None:

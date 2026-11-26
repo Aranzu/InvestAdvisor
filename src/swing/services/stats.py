@@ -462,6 +462,8 @@ def _market_regime(instruments: Sequence[MarketInstrument], strategy: StrategyCo
         vix_1m_min_pct=cfg.vix_1m_min_pct,
         suspicious_1m_abs_pct=cfg.suspicious_1m_abs_pct,
         suspicious_sma_band=cfg.suspicious_sma_band,
+        vix_suspicious_1m_abs_pct=cfg.vix_suspicious_1m_abs_pct,
+        vix_suspicious_sma_band=cfg.vix_suspicious_sma_band,
         near_threshold_pp=cfg.near_threshold_pp,
     )
 

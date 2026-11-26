@@ -322,14 +322,15 @@ def render_screen_report(report: ScreenReport) -> str:
     lines.append("## Metodologia y limites")
     lines.append("")
     lines.append(
-        "- El ranking es determinista: score fundamental (valor comparado con el sector y rendimiento de FCF, calidad, "
+        "- El ranking es determinista: score fundamental (valor comparado con sus pares y rendimiento de FCF, calidad, "
         "crecimiento y proyecciones con poco peso) mezclado con la diversificacion frente a tu cartera. El momentum solo filtra. "
         "Estos criterios no estan validados con datos historicos: el seguimiento del screen es lo que los medira."
     )
     lines.append(
         "- El P/B esta apagado por defecto (`fundamentals.use_price_to_book`): no es "
-        "comparable entre sectores; el valor lo miden el P/E contra la mediana de su sector (entre los que pasan el tecnico) "
-        "y el flujo de caja libre de 12 meses sobre la capitalizacion. Comparar dentro del sector no corrige un maximo de ciclo del "
+        "comparable entre sectores; el valor lo miden el P/E contra la mediana de su industria (o, sin pares suficientes, mitad "
+        "contra su sector y mitad absoluto, entre los que pasan el tecnico) "
+        "y el flujo de caja libre de 12 meses sobre la capitalizacion. Comparar con pares no corrige un maximo de ciclo del "
         "sector entero."
     )
     lines.append(

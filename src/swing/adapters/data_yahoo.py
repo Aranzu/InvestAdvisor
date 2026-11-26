@@ -26,6 +26,7 @@ import datetime as dt
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -327,6 +328,15 @@ def _as_date(value: object) -> dt.date | None:
     return None
 
 
+#: Razon entre cierres contiguos fuera de esta banda = salto propio de un split sin reexpresar.
+SPLIT_JUMP_BAND = (0.55, 1.8)
+
+
+def _has_split_jump(series: PriceSeries) -> bool:
+    closes = [bar.close for bar in series.bars]
+    return any(a > 0.0 and not SPLIT_JUMP_BAND[0] < b / a < SPLIT_JUMP_BAND[1] for a, b in pairwise(closes))
+
+
 class YahooDataProvider:
     """``DataProvider`` sobre Yahoo, con cache incremental en disco."""
 
@@ -350,7 +360,8 @@ class YahooDataProvider:
         pending = self.cache.missing_range(cached, start, end)
         if pending is not None:
             fetched = self._fetch(FetchRequest(symbol, *pending))
-            self.cache.write(symbol, self.cache.merge(symbol, cached, fetched))
+            merged = self.cache.merge(symbol, cached, fetched)
+            self.cache.write(symbol, self._restated(symbol, cached, merged, pending, start, end))
         return self.cache.read(symbol).slice(start, end)
 
     def earnings(self, ticker: str) -> EarningsInfo:
@@ -419,8 +430,35 @@ class YahooDataProvider:
             if merged.is_empty:
                 raise
             return merged.slice(start, end), True
-        self.cache.write(symbol, self.cache.merge(symbol, cached, fetched))
+        merged = self.cache.merge(symbol, cached, fetched)
+        self.cache.write(symbol, self._restated(symbol, cached, merged, pending, start, end))
         return self.cache.read(symbol).slice(start, end), False
+
+    def _restated(
+        self,
+        symbol: str,
+        cached: PriceSeries,
+        merged: PriceSeries,
+        pending: tuple[dt.date, dt.date],
+        start: dt.date,
+        end: dt.date,
+    ) -> PriceSeries:
+        """Rehace la historia si al agregar velas nuevas queda un salto propio de un split.
+
+        Tras un split Yahoo reexpresa todo el pasado, pero la cache incremental conserva los precios viejos: las medias y los
+        retornos salen absurdos. Se vuelve a bajar el rango completo y **reemplaza** la cache. Si la nueva descarga falla o
+        trae menos historia, se conserva lo que habia (una caida real enorme solo cuesta una descarga extra).
+        """
+        if cached.is_empty or cached.last_date is None or pending[0] <= cached.last_date:
+            return merged
+        if not _has_split_jump(merged):
+            return merged
+        first = merged.first_date
+        try:
+            full = self._fetch(FetchRequest(symbol, min(start, first) if first is not None else start, end))
+        except (DataUnavailable, ValueError):
+            return merged
+        return full if len(full) >= 0.9 * len(merged) else merged
 
     def _raw_frame(self, request: FetchRequest) -> pd.DataFrame:
         """Frame crudo del provider, declarando el fallo en vez de propagarlo crudo.

@@ -24,7 +24,7 @@ es asesoria financiera personalizada.
   bloquea compras o sugiere recortes oportunistas semanales (~2 %/mes del satelite, solo en rebotes sobre la SMA20, sin plazo) y una escalera opcional de ordenes limite del exceso (desde tu precio de entrada hacia arriba, +5/+10/+15 %; plan opcion B: vender completas AMAT, SPCX, SNDK y MUX, reducir el exceso de NVDA, AMD y GROY a 8 % y dejar AVGO, ASML y MU): **no hay ventas forzadas ni horizonte**. Se vende por
   stop (R10) o por tesis rota con evidencia primaria.
 - **Capa 2, seleccion (`screen`):** F-Score de Piotroski >= 7, margen operativo > 0, FCF de 12 meses > 0, momentum 12-1 en el
-  tercio superior (filtra, no suma al score); orden: 85 % fundamental (valor vs sector y FCF/capitalizacion, analistas solo 10 %) y
+  tercio superior (filtra, no suma al score); orden: 85 % fundamental (valor vs industria/sector y FCF/capitalizacion, analistas solo 10 %) y
   15 % baja correlacion con la cartera; el top se sigue a 20 y 60 sesiones (`state/diario_screen.jsonl`); SPY bajo su SMA200: compras a **medio riesgo** (ya no se bloquean) y el aporte va a caja.
 - **Capa 3, salidas:** stop duro tocado => vender 100 % la sesion siguiente (R10); trailing Chandelier de 5xATR14
   desde +1R sobre tu entrada (sin break-even; ver `docs/ESTRATEGIA_v11.md`); alarma a -20 % desde la entrada =>

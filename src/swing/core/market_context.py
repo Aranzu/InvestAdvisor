@@ -151,6 +151,8 @@ def regime(
     suspicious_1m_abs_pct: float,
     suspicious_sma_band: tuple[float, float],
     near_threshold_pp: float,
+    vix_suspicious_1m_abs_pct: float = 200.0,
+    vix_suspicious_sma_band: tuple[float, float] = (0.4, 5.0),
 ) -> MarketRegime:
     """Cuenta las seis senales de estres del regimen v7 y las que estan cerca.
 
@@ -172,7 +174,14 @@ def regime(
     for item in (*signal_items, soxx):
         if item is None:
             continue
-        if _suspicious(item, abs_pct=suspicious_1m_abs_pct, band=suspicious_sma_band):
+        # El VIX se mueve 40-100 % en un mes en cualquier susto: con el limite de las acciones, la senal
+        # ``VIX 1M>=+40%`` no podia dispararse nunca.
+        is_vix = item.symbol == "^VIX"
+        if _suspicious(
+            item,
+            abs_pct=vix_suspicious_1m_abs_pct if is_vix else suspicious_1m_abs_pct,
+            band=vix_suspicious_sma_band if is_vix else suspicious_sma_band,
+        ):
             suspicious.append(item.label)
     usable = {
         symbol: item

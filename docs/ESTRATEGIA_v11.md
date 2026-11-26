@@ -50,7 +50,8 @@ previas a v11, el precio de la primera sesion v11 (se fija una sola vez y el sto
 - **Momentum 12-1:** retorno a 252 ruedas sin las ultimas 21, percentil >= 67 en el universo.
 - **Tecnico y liquidez:** precio sobre la SMA200, extension sobre la SMA50 <= 20 %, liquidez y precio minimos.
 - **Ranking** (cambio 2026-11-24, `config/strategy.yaml`): score = 85 % fundamental + 15 % diversificacion. Fundamental: valor 30 %
-  (P/E a futuro contra la mediana de su sector entre los que pasan el tecnico, y FCF de 12 meses sobre capitalizacion, que no se
+  (P/E a futuro contra la mediana de su industria entre los que pasan el tecnico -sin 3 pares, mitad contra su sector y mitad
+  absoluto-, y FCF de 12 meses sobre capitalizacion, que no se
   calcula si la moneda de los estados difiere de la de cotizacion), calidad 35 %, crecimiento 25 % y analistas 10 %. El momentum
   solo filtra, no suma. Diversificacion = 100 x (1 - correlacion positiva) de los retornos diarios del candidato con tu cartera en
   60 sesiones. **Sin validar:** no hay evidencia de que este orden rinda mas que el anterior; comparar con un sector no corrige un

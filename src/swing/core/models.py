@@ -88,6 +88,9 @@ class RegimeConfig(StrictModel):
     """Variacion a 1 mes mayor a esto en valor absoluto marca el benchmark como sospechoso."""
     suspicious_sma_band: tuple[float, float] = (0.5, 2.0)
     """Rango nivel/SMA200 aceptable; fuera de el el benchmark es sospechoso."""
+    vix_suspicious_1m_abs_pct: float = Field(default=200.0, gt=0.0, le=1000.0)
+    vix_suspicious_sma_band: tuple[float, float] = (0.4, 5.0)
+    """Limites propios del VIX, que se mueve mucho mas que un indice de acciones."""
     near_threshold_pp: float = Field(ge=0.0, le=100.0)
 
     @model_validator(mode="after")
