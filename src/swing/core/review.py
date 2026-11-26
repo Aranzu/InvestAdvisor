@@ -330,6 +330,7 @@ def purchase_deviations(
     exempt: Collection[str] = (),
     equity_clp: float | None = None,
     pocket_pct: float | None = None,
+    holdings: Sequence[tuple[str, dt.date, dt.date | None]] | None = None,
 ) -> list[str]:
     """Compras desde ``since`` (inicio de v11) que la estrategia no habria permitido o que hay que justificar.
 
@@ -338,6 +339,9 @@ def purchase_deviations(
     contra el estado actual, no una reconstruccion historica; el usuario confirma si el bloqueo ya regia ese dia.
     Los tickers ``exempt`` (nucleo y defensivo) nunca son desvio. Con ``pocket_pct`` y el patrimonio, las compras
     fuera de las reglas caben en el **bolsillo libre** (acumulado, en orden de fecha) y se listan sin marcar desvio.
+
+    ``holdings`` = (ticker, apertura, cierre o ``None``): con el, una compra solo es promedio (R9) si habia una posicion
+    anterior todavia abierta ese dia; una ya cerrada no cuenta. Sin el, cuenta cualquier compra anterior.
     """
     grouped: dict[tuple[str, dt.date], float] = {}
     for ticker, opened, value in purchases:
@@ -347,7 +351,8 @@ def purchase_deviations(
     used = 0.0
     lines: list[str] = []
     for (ticker, opened), value in sorted(grouped.items(), key=lambda item: (item[0][1], item[0][0])):
-        earlier = any(t == ticker and o < opened for t, o, _ in purchases)
+        previous = holdings if holdings is not None else [(t, o, None) for t, o, _ in purchases]
+        earlier = any(t == ticker and o < opened and (c is None or c >= opened) for t, o, c in previous)
         suffix = " (promedio de una posicion que ya tenias: R9)" if earlier else ""
         if blocks and used + value <= pocket + 1e-6:
             used += value

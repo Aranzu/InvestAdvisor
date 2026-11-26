@@ -237,6 +237,14 @@ def test_purchase_deviations_flags_blocked_purchases() -> None:
         [*purchases, ("ANT", dt.date(2026, 11, 20), 1.0)], since=dt.date(2026, 11, 16), blocks=[]
     )
     assert "R9" in again[1]
+    # Una posicion anterior ya cerrada no convierte la compra nueva en promedio.
+    closed = purchase_deviations(
+        [("ANT", dt.date(2026, 11, 1), 1.0), ("ANT", dt.date(2026, 11, 20), 1.0)],
+        since=dt.date(2026, 11, 16),
+        blocks=[],
+        holdings=[("ANT", dt.date(2026, 11, 1), dt.date(2026, 11, 5)), ("ANT", dt.date(2026, 11, 20), None)],
+    )
+    assert "R9" not in closed[0]
 
 
 def test_compras_del_nucleo_no_son_desvio_y_el_bolsillo_libre_las_absorbe() -> None:

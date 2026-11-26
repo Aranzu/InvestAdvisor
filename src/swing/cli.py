@@ -548,6 +548,8 @@ def review(
     v11_start = v11_cfg.start_date if v11_cfg is not None else dt.date.min
     purchases = [(lot.ticker, lot.open_date, lot.value_clp - lot.profit_clp) for lot in model.lots]
     purchases += [(row.ticker, row.open_date, row.purchase_value_clp) for row in model.closed]
+    holdings: list[tuple[str, dt.date, dt.date | None]] = [(lot.ticker, lot.open_date, None) for lot in model.lots]
+    holdings += [(row.ticker, row.open_date, row.close_date) for row in model.closed]
     summary_v11 = v11.get("summary") if isinstance(v11, dict) else None
     blocks_now = [str(x) for x in (summary_v11 or {}).get("buy_blocks") or []] if isinstance(summary_v11, dict) else []
     instruments = (
@@ -558,6 +560,7 @@ def review(
         since=v11_start,
         blocks=blocks_now,
         exempt=instruments,
+        holdings=holdings,
         equity_clp=model.cash_balance_clp + model.open_value_clp,
         pocket_pct=v11_cfg.free_pocket_pct if v11_cfg is not None else None,
     )
