@@ -100,6 +100,7 @@ def live_quotes(model: PositionReport, provider: YahooDataProvider, today: dt.da
     faltante: ese ticker queda sin cotizar en vivo, no tumba el barrido del resto.
     """
     quotes: dict[str, Quote] = {}
+    stale: list[str] = []
     start = today - dt.timedelta(days=45)
     for ticker in sorted({lot.ticker for lot in model.lots}):
         try:
@@ -110,12 +111,21 @@ def live_quotes(model: PositionReport, provider: YahooDataProvider, today: dt.da
             continue
         if price is None:
             continue
+        if series.last_date is None or series.last_date < today:
+            # Yahoo a veces aun no publica la vela del dia: valorar con la anterior mezcla cierres de dos dias.
+            stale.append(ticker)
+            continue
         quotes[ticker] = Quote(
             price_usd=price,
             price_source="provider",
             earnings_date=earnings.date if not earnings.is_missing else None,
             earnings_known=not earnings.is_missing,
             earnings_confirmed=earnings.confirmed,
+        )
+    if stale:
+        typer.secho(
+            f"  aviso: sin vela del {today} en {', '.join(stale)}; se valoran con el precio del reporte. Repite `stats` en unos minutos.",
+            fg=typer.colors.YELLOW,
         )
     return quotes
 

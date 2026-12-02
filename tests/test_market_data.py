@@ -27,8 +27,7 @@ class _Model:
 
 
 def _series(ticker: str, end: dt.date) -> PriceSeries:
-    day = end - dt.timedelta(days=1)
-    return PriceSeries(ticker, (Bar(day, 100.0, 101.0, 99.0, 100.5, 1_000.0),))
+    return PriceSeries(ticker, (Bar(end, 100.0, 101.0, 99.0, 100.5, 1_000.0),))
 
 
 class _Provider:
@@ -52,6 +51,20 @@ def test_una_vela_contradictoria_no_tumba_el_barrido() -> None:
     assert set(quotes) == {"BBB"}
     assert quotes["BBB"].price_usd == 100.5
     assert quotes["BBB"].price_source == "provider"
+
+
+class _LaggingProvider(_Provider):
+    """Yahoo aun no publica la vela de hoy: la ultima es la del dia anterior."""
+
+    def daily_bars(self, ticker: str, *, start: dt.date, end: dt.date) -> PriceSeries:
+        return _series(ticker, end - dt.timedelta(days=1))
+
+
+def test_sin_la_vela_del_dia_no_se_valora_con_la_anterior(capsys) -> None:
+    quotes = live_quotes(_Model("AAA"), _LaggingProvider(frozenset()), TODAY)
+
+    assert quotes == {}
+    assert "AAA" in capsys.readouterr().out
 
 
 def test_warn_jumps_avisa_de_acciones_pero_ignora_indices(capsys) -> None:
