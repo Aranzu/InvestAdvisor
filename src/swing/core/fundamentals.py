@@ -244,6 +244,15 @@ def _pe_score(pe: float | None, good: float, bad: float) -> float | None:
     return _lower_better(pe, good, bad)
 
 
+def eps_revision(f: Fundamentals) -> float | None:
+    """Revision a 60 dias del consenso de EPS (fraccion): proximo ano si es fiable; si no, ano en curso."""
+    if f.eps_revision_next_year is not None and not f.eps_revision_next_year_suppressed:
+        return f.eps_revision_next_year
+    if f.eps_revision_current_year is not None and not f.eps_revision_current_year_suppressed:
+        return f.eps_revision_current_year
+    return None
+
+
 #: Valor de un bloque sin datos: neutro. Ignorarlo dejaria que un unico bloque
 #: completo (p. ej. solo valoracion) decida todo el score.
 NEUTRAL_BLOCK = 0.5
@@ -302,12 +311,13 @@ def score_fundamentals(
             _higher_better(f.revenue_growth_estimate, a.rev_growth_good, a.rev_growth_bad),
         ]
     )
-    projections = _mean(
-        [
-            _higher_better(upside, a.upside_good, a.upside_bad),
-            _lower_better(f.recommendation_mean, a.rec_good, a.rec_bad),
-        ]
-    )
+    projection_parts = [
+        _higher_better(upside, a.upside_good, a.upside_bad),
+        _lower_better(f.recommendation_mean, a.rec_good, a.rec_bad),
+    ]
+    if config.use_revisions:
+        projection_parts.append(_higher_better(eps_revision(f), a.revision_good, a.revision_bad))
+    projections = _mean(projection_parts)
 
     blocks = {
         "value": value,

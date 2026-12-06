@@ -13,8 +13,16 @@ es asesoria financiera personalizada.
    **Claude Code es el validador final**; no se usa ninguna API de IA externa.
 3. **`screen`** (compras) queda fuera de `review`: es lento y se pide aparte ("screen" o "busca compras"). Muestra el estado de la cartera
    para comprar (bloqueos, regimen, asignacion, destino del aporte, instrumentos), y por candidato la **entrada sugerida** (orden limite: retroceso de 1 x ATR, sin bajar de la SMA50), el stop y el peso maximo v11.
-   **`validar`** (offline, ~10 s) revisa los parametros: backtest de cartera y calibracion de los golpes de estres.
-4. El usuario no deberia ejecutar comandos sueltos; `swing review` en la terminal solo da el informe determinista.
+   Por defecto es el **screen por factores** (S&P 500 + S&P 400, percentiles por sub-industria) y trae por candidato valor razonable contra su
+   historia, crecimiento implicito en el precio (DCF inverso), borrador de tesis y lo que la invalida: tu papel es juzgarlo.
+   **`validar`** (offline, ~10 s) revisa los parametros: backtest de cartera y calibracion de los golpes de estres;
+   `validar --seleccion` agrega el backtest point-in-time del screen con estados financieros XBRL de la SEC (la primera vez descarga ~5-10 min).
+4. **Fuentes automaticas** (`intel` en `config/strategy.yaml`): `stats`/`review` traen solos los documentos de la SEC de 30 dias
+   con su gravedad (PRIMARIA), el comunicado de resultados en EDGAR, la advertencia de continuidad, titulares de Google News
+   (SECUNDARIA) y el estado de la tesis de cada posicion contra `state/tesis.yaml` (ROTA / REVISAR / EN RIESGO / INTACTA; ninguno vende).
+   `review` guarda tus recomendaciones en `state/diario_juicio.jsonl` y mide sus aciertos a 20/60 sesiones (Anexo D). Tu papel es
+   **juzgar** esa informacion (y completar `motivo`/`invalida` de las tesis nuevas), no volver a buscarla.
+5. El usuario no deberia ejecutar comandos sueltos; `swing review` en la terminal solo da el informe determinista.
 
 ## Estrategia v11 (unica; fuente: `docs/ESTRATEGIA_v11.md`; parametros: `config/v11.yaml`)
 - **Capa 1, riesgo (reforma 2026-11-20, `docs/BACKTEST_CARTERA.md`):** 1 % de riesgo por posicion al *abrir* (peso <= 8 %);
@@ -23,9 +31,13 @@ es asesoria financiera personalizada.
   estructura objetivo: nucleo (ETF S&P 500) 35 %, satelite ~30 %, defensivo (oro y renta fija) 20 %, caja 10-15 %. Todo eso solo
   bloquea compras o sugiere recortes oportunistas semanales (~2 %/mes del satelite, solo en rebotes sobre la SMA20, sin plazo) y una escalera opcional de ordenes limite del exceso (desde tu precio de entrada hacia arriba, +5/+10/+15 %; plan opcion B: vender completas AMAT, SPCX, SNDK y MUX, reducir el exceso de NVDA, AMD y GROY a 8 % y dejar AVGO, ASML y MU): **no hay ventas forzadas ni horizonte**. Se vende por
   stop (R10) o por tesis rota con evidencia primaria.
-- **Capa 2, seleccion (`screen`):** F-Score de Piotroski >= 7, margen operativo > 0, FCF de 12 meses > 0, momentum 12-1 en el
-  tercio superior (filtra, no suma al score); orden: 85 % fundamental (valor vs industria/sector y FCF/capitalizacion, analistas solo 10 %) y
-  15 % baja correlacion con la cartera; el top se sigue a 20 y 60 sesiones (`state/diario_screen.jsonl`); SPY bajo su SMA200: compras a **medio riesgo** (ya no se bloquean) y el aporte va a caja.
+- **Capa 2, seleccion (`screen`, por factores desde 2026-12-06):** S&P 500 + S&P 400; filtros solo de riesgo (utilidad operativa y FCF
+  de 12 meses > 0, sobre SMA200, liquidez, capitalizacion); score = percentiles dentro de la sub-industria con pesos de `factores` en
+  `config/strategy.yaml` (accruals 2, SUE 1, aceleracion de ventas 1, momentum 12-1 1, FCF yield 1). `validar --factores` (sin sesgo de supervivencia:
+  membresia historica, retornos con dividendos) no encontro ningun factor significativo en 2012-2026 y el screen no le gana al SPY: sirve para
+  proponer ideas con valoracion y tesis, no como fuente de retorno extra; bancos y aseguradoras sin factores de caja; cada corrida guarda una canasta de control, maximo 3 por sector; 85 % score y
+  15 % baja correlacion con la cartera (`factores.enabled: false` vuelve al screen anterior con F-Score >= 7); fuera los candidatos con documento critico/alto de la SEC en 120 dias; el top se sigue a 20 y 60
+  sesiones, tambien por tramo de puesto y por revision de EPS (`state/diario_screen.jsonl`; la revision entra al score solo con `use_revisions`); SPY bajo su SMA200: compras a **medio riesgo** (ya no se bloquean) y el aporte va a caja.
 - **Capa 3, salidas:** stop duro tocado => vender 100 % la sesion siguiente (R10); trailing Chandelier de 5xATR14
   desde +1R sobre tu entrada (sin break-even; ver `docs/ESTRATEGIA_v11.md`); alarma a -20 % desde la entrada =>
   re-evaluar la tesis en 5 sesiones; posicion **ESTANCADA** (60+ ruedas y < +5 %, sin alarma) => veredicto de tesis escrito, sin vender; promedio a la baja (R9) y re-entrada tras un stop (R11, 10 sesiones) se avisan.
@@ -44,6 +56,8 @@ es asesoria financiera personalizada.
 .venv\Scripts\swing.exe screen     # candidatos de compra
 .venv\Scripts\swing.exe backtest-exits --grid   # backtest de las reglas de salida (offline, ~1 min)
 .venv\Scripts\swing.exe validar   # backtest de cartera + calibracion de estres (offline, ~10 s; cuarta funcion)
+.venv\Scripts\swing.exe validar --seleccion   # + backtest de la seleccion con XBRL de la SEC
+.venv\Scripts\swing.exe validar --factores --desde 2012-01-01   # + laboratorio de factores y backtest del screen por factores (~20 min)
 .venv\Scripts\python.exe -m pytest -q
 .venv\Scripts\ruff.exe check src tests
 .venv\Scripts\mypy.exe src/swing
@@ -58,11 +72,15 @@ ruta relativa en `output/`) para que el usuario lo abra con un clic.
 
 ## Mapa del codigo
 - `core/` puro (sin disco ni red): `v11.py` (reglas), `review.py` (ordenes e informe), `stats.py`, `discovery.py`,
-  `fundamentals.py`, `piotroski.py`, `frame.py`, `journal.py`, `screen_journal.py`, `analysis.py`, `report.py`.
-- `adapters/` I/O: Yahoo, Finviz, TradingEconomics, cache, export de XTB, config (`config_loader.py`), `http.py`,
-  `parallel.py`.
-- `services/` orquestacion (`stats.py`, `v11_state.py`, `journal.py`, `screen_support.py`, `cartera_backtest.py`, `estres_calibracion.py`); `cli.py` solo comandos.
-- Estado persistido: `state/v11_ledger.json` (stops), `state/v11_resumen.json` (bloqueos, asignacion y regimen del ultimo `stats`/`review`, que `screen` lee).
+  `fundamentals.py`, `piotroski.py`, `frame.py`, `journal.py`, `screen_journal.py`, `analysis.py`, `report.py`,
+  `sec_filings.py` (gravedad de documentos SEC), `news.py`, `thesis.py`, `intel.py` (presentacion), `judgment_journal.py`,
+  `seleccion_backtest.py`, `factores.py` (19 factores point-in-time, percentiles por sub-industria, score, valor razonable y DCF inverso; bancos y aseguradoras sin factores de caja), `membership.py` (membresia historica de los indices).
+- `adapters/` I/O: Yahoo, Finviz, TradingEconomics, SEC EDGAR (`sec_edgar.py`, cache en `cache/sec/`; agente generico o
+  `SEC_USER_AGENT`), Google News (`news.py`), cache, export de XTB, config (`config_loader.py`), `http.py`, `parallel.py`.
+- `services/` orquestacion (`stats.py`, `v11_state.py`, `journal.py`, `screen_support.py`, `cartera_backtest.py`, `estres_calibracion.py`, `intel.py`, `thesis.py`, `seleccion_backtest.py`, `xbrl_data.py` (tablas XBRL anuales y trimestrales), `factor_lab.py` (`validar --factores`), `factor_screen.py` (screen por factores en vivo)); `cli.py` solo comandos.
+  `adapters/universe.py` arma el universo amplio (S&P 500 + S&P 400 con sector y sub-industria GICS, `cache/universe/amplio.json`) y la tabla de altas y bajas (`cambios.json`); `adapters/dividends.py`, los dividendos para retornos totales (`cache/dividends/`).
+- Estado persistido: `state/v11_ledger.json` (stops), `state/v11_resumen.json` (bloqueos, asignacion y regimen del ultimo `stats`/`review`, que `screen` lee),
+  `state/tesis.yaml` (tesis por posicion; el motor siembra las nuevas), `state/diario_juicio.jsonl` (recomendaciones del validador).
 - `config/v11.yaml` = reglas; `config/strategy.yaml` = screener, indicadores y datos.
 - `docs/PROMPT_CLAUDE_WEB.md`: prompt equivalente para claude.ai; mantenerlo en sincronia con `config/v11.yaml`.
 - Historial de versiones anteriores: `docs/archivo/` (no rige).

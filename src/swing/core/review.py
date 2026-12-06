@@ -28,6 +28,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from swing.core import intel as intel_view
 from swing.core.calendar import SessionCalendar
 from swing.core.stats import PositionStats, StatsReport, v11_panel_lines
 from swing.core.v11 import (
@@ -453,6 +454,7 @@ def render_review(
     stop_kind: str = "",
     journal_lines: Sequence[str] = (),
     deviation_lines: Sequence[str] = (),
+    judgment_lines: Sequence[str] = (),
 ) -> str:
     """Markdown del review v11 (contexto, recomendacion por accion, conclusion; anexo al final)."""
     data = report.compliance
@@ -500,6 +502,7 @@ def render_review(
     # 2. Hechos relevantes
     lines += ["## 2. Hechos relevantes de tus posiciones", ""]
     lines += [notes.sections.get("news") or missing, ""]
+    lines += intel_view.review_block(report.intel)
 
     # 3. Recomendacion por accion
     lines += [
@@ -533,6 +536,9 @@ def render_review(
         body = notes.tickers.get(ticker)
         lines += [body, ""] if body else ["_Sin argumento ni catalizadores del validador para este ticker._", ""]
         lines += [_engine_facts(row, earnings), ""]
+        auto = intel_view.ticker_facts(report.intel, ticker)
+        if auto:
+            lines += [auto, ""]
 
     # 4. Conclusion y proximos pasos
     lines += ["## 4. Conclusion y proximos pasos", ""]
@@ -680,6 +686,10 @@ def render_review(
     if journal_lines:
         lines += ["## Anexo C. Diario: resultado aproximado de recomendaciones previas", ""]
         lines += [f"- {entry}" for entry in journal_lines]
+        lines.append("")
+    if judgment_lines:
+        lines += ["## Anexo D. Diario de juicio: aciertos de las recomendaciones del validador vs SPY", ""]
+        lines += list(judgment_lines)
         lines.append("")
     for title, body in notes.extra:
         lines += [f"## Anexo. {title}", "", body, ""]

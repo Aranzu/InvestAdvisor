@@ -31,7 +31,13 @@ razón válida. Solo pregunta si falta algo que no puedes resolver (p. ej. no ha
 - Confirma que hay un `.xlsx` nuevo en `posiciones/` (el más reciente manda).
 - Ejecuta `swing stats` (Bash, desde la raíz; `.venv\Scripts`). Si hay errores de datos de un
   ticker, repite o decláralo.
-- Lee `output/resumen_stats_*.md` (Panel v11, earnings y documento primario por posición). Abre
+- Lee `output/resumen_stats_*.md` (Panel v11, earnings, documento primario por posición y la sección
+  **"Fuentes automaticas: SEC, tesis y titulares"**). El motor ya trae, sin que lo pidas: los documentos de
+  la SEC de los últimos 30 días con su gravedad (NT 10-Q, 8-K 4.02, 5.02...), el enlace al comunicado de
+  resultados en EDGAR (8-K 2.02, anexo 99.1) y al último 10-Q/10-K, la advertencia de continuidad, hasta 4
+  titulares por posición (Google News, SECUNDARIA; **!** = hecho a confirmar) y el **estado de la tesis**
+  (ROTA / REVISAR / EN RIESGO / INTACTA) contra `state/tesis.yaml`. La terminal imprime `ALERTA ...` para lo crítico.
+  Tu trabajo es **juzgar** eso, no volver a buscarlo. Abre
   `output/stats_*.md` solo para filas concretas: la tabla "Earnings, analistas y deterioro de tesis"
   trae la fecha de resultados y las revisiones de analistas de cada ticker.
 - Verifica a mano una fila (peso = valor ÷ patrimonio; stop = ancla × (1 − min(30 %, 3×ATR%))).
@@ -39,7 +45,7 @@ razón válida. Solo pregunta si falta algo que no puedes resolver (p. ej. no ha
 ## 2. Investigar TODAS las posiciones (en paralelo, en una sola tanda)
 Lanza todo **en el mismo mensaje**, para que corra en paralelo:
 - **Un agente `web-fetch` por posición** (todas, no solo las con alerta) con el documento primario
-  del último reporte. Pide cifras exactas: ingresos, margen operativo GAAP, FCF = operativo − capex,
+  del último reporte (usa primero el enlace EDGAR de la columna nueva del resumen: es de la SEC y del trimestre correcto). Pide cifras exactas: ingresos, margen operativo GAAP, FCF = operativo − capex,
   guía vs consenso, deuda y caja, y riesgos. Pide también que separe el texto literal del resumen y
   que confirme el tipo, trimestre y fecha del documento.
   - Si "Documento" es `-`, o el documento es de otra empresa o trimestre, pídele al agente que lo
@@ -48,7 +54,10 @@ Lanza todo **en el mismo mensaje**, para que corra en paralelo:
   - Si el documento llega cortado, pide la parte que falta (estados financieros y MD&A).
 - **WebSearch** (con mes y año; verifica el año de cada fuente):
   - **Mercado:** 1-2 búsquedas sobre la semana (índices, tasas, sector IA/semis, USD/CLP).
-  - **Cada posición:** al menos 1 búsqueda de noticias y su próximo catalizador.
+  - **Cada posición:** los titulares automáticos ya cubren la semana; busca solo el próximo catalizador y
+    confirma los titulares marcados **!** (fuente primaria o segunda fuente).
+  - **Documento crítico de la SEC (tesis REVISAR) o tesis ROTA:** abre el documento de la SEC enlazado y escribe el
+    veredicto en el bloque del ticker (qué dice, si cambia la tesis, qué harías). Tesis EN RIESGO: veredicto en 1-2 líneas.
   - **Posiciones con alerta** (stop cerca, alarma −20 %, sobrepeso, earnings ≤ 5 sesiones, R9,
     split): ~3 búsquedas.
 - **Hallazgo extraordinario** (CEO, investigación, fraude, demanda): busca la **fuente primaria**
@@ -61,7 +70,11 @@ Lanza todo **en el mismo mensaje**, para que corra en paralelo:
 - Si stats y fuente difieren > 5 % relativo o 100 pb, manda la fuente; anota la discrepancia.
 - Etiqueta cada cifra: PRIMARIA, PRIMARIA con reserva (parte llegó resumida) o SECUNDARIA.
   Una SECUNDARIA no basta para vender.
-- Revisa R9, R11 y el "Diario" del review (¿acertaron las reglas?).
+- Revisa R9, R11 y el "Diario" del review (¿acertaron las reglas?) y el **Anexo D, diario de juicio** (¿acierta tu
+  convicción 8 más que la 4? si no, sé más prudente con la convicción alta).
+- **Tesis escrita (`state/tesis.yaml`):** si la terminal avisa `tesis sin motivo escrito`, completa `motivo` (por qué se
+  compró, 1-2 líneas) e `invalida` (2-3 hechos medibles que harían vender) de esas posiciones con lo que leíste; el motor las
+  evalúa sola desde la próxima corrida. Actualiza `revisado:` cuando cambies una.
 
 **Recomendación por acción:** MANTENER, RECORTAR, VENDER o SALIR, etiquetada **REGLA** (cita la
 regla y la cifra; solo R10, stop tocado, obliga; el sobrepeso R4b es una sugerencia de recorte oportunista, sin plazo) o **JUICIO** (con el mejor argumento
@@ -135,7 +148,10 @@ Solo lo que no existe o no se pudo abrir tras intentarlo (di qué intentaste).
 ## 6. Compras (solo si el usuario las pide o hay caja y cupo)
 - Bloqueadas si: más de 12 posiciones, pérdida en estrés > 30 %, factor (30 %) o tema (25 %) sobre su tope o
   modo defensivo (caída ≥ 15 %). Con SPY bajo su SMA200 se puede comprar con la mitad del riesgo.
-- `swing screen --top 10` (lento; ya incluye el estado de la cartera, stop y peso máximo por candidato, correlación con la cartera, seguimiento de top anteriores y los instrumentos de núcleo y defensivo; el orden del ranking no está validado: dilo, y avisa si varios candidatos son del mismo sector). Para cada candidato: tesis en 2 líneas y qué la invalida,
+- `swing screen` (lento; por defecto el **screen por factores** sobre S&P 500 + S&P 400: score por percentiles dentro de la
+  sub-industria, y por candidato un **valor razonable** contra su propia historia, el **crecimiento implicito** en el precio
+  (DCF inverso), un **borrador de tesis** y lo que la invalida; tu papel es juzgar ese borrador con el documento primario, no
+  escribirlo desde cero; el ultimo `validar --factores` dice que factores tienen evidencia; ya incluye el estado de la cartera, stop y peso máximo por candidato, correlación con la cartera, seguimiento de top anteriores (total, por tramo de puesto y por revisión de EPS), documentos de la SEC y titulares de cada candidato —los con alerta crítica/alta de la SEC ya salieron— y los instrumentos de núcleo y defensivo; para el orden, cita el último `swing validar --seleccion` si existe; el orden del ranking no está validado: dilo, y avisa si varios candidatos son del mismo sector). Para cada candidato: tesis en 2 líneas y qué la invalida,
   stop duro, tamaño (1 % ÷ distancia al stop, ≤ 8 %; la mitad con SPY bajo su SMA200), earnings (sin reporte en ≤ 5 sesiones).
 
 ## 7. Entregar (conclusión primero, corto)

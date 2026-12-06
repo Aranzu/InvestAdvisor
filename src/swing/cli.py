@@ -8,6 +8,7 @@ cero que parece exito.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import hashlib
 import json
@@ -37,16 +38,20 @@ from swing.adapters.data_yahoo import (
 )
 from swing.adapters.finviz import provider_from_project as finviz_provider_from_project
 from swing.adapters.fundamentals import provider_from_project as fundamentals_provider_from_project
+from swing.adapters.news import provider_from_project as news_provider_from_project
+from swing.adapters.sec_edgar import provider_from_project as sec_provider_from_project
 from swing.adapters.tradingeconomics import provider_from_project as te_provider_from_project
-from swing.adapters.universe import UniverseUnavailable, sp500_universe
+from swing.adapters.universe import Member, UniverseUnavailable, broad_members, sp500_universe
 from swing.adapters.xtb_report import ReportFormatError, load_positions_report
+from swing.core import intel as intel_view
 from swing.core import journal as decision_journal
-from swing.core import screen_journal
+from swing.core import judgment_journal, screen_journal
 from swing.core.analysis import Market
 from swing.core.calendar import SessionCalendar
 from swing.core.dataquality import sessions_to_earnings
 from swing.core.discovery import (
     DiscoveredCandidate,
+    DiscoveryResult,
     apply_diversification,
     earnings_gate_rejection,
     portfolio_correlation,
@@ -54,21 +59,25 @@ from swing.core.discovery import (
     technical_survivors,
     theme_allowed,
 )
-from swing.core.frame import IndicatorFrame
+from swing.core.frame import IndicatorFrame, relative_strength_percentiles
+from swing.core.fundamentals import eps_revision
 from swing.core.market import PriceSeries
 from swing.core.models import StrategyConfig, ThemesConfig, WatchlistConfig
+from swing.core.news import select as news_select
 from swing.core.reasons import Reason
 from swing.core.report import PositionReport
 from swing.core.report import group_open as _group_open
 from swing.core.review import Order, build_orders, coverage_gaps, parse_notes, purchase_deviations, render_review
-from swing.core.screen_journal import HorizonSummary
+from swing.core.screen_journal import GroupSummary, HorizonSummary
 from swing.core.screen_report import ScreenReport, render_screen_report
 from swing.core.stats import StatsReport, render_stats_summary
 from swing.core.stats import render_stats as _render_stats
 from swing.core.v11 import contribution_line as v11_contribution_line
 from swing.core.v11 import reentry_blocked as v11_reentry_blocked
 from swing.core.v11 import should_persist as v11_should_persist
-from swing.services import exit_backtest
+from swing.services import exit_backtest, factor_screen
+from swing.services import intel as intel_service
+from swing.services import thesis as thesis_store
 from swing.services.journal import load_journal, save_journal
 from swing.services.market_data import collect_series as _collect_series
 from swing.services.market_data import last_closed_session as _last_closed_session
@@ -207,6 +216,7 @@ def _collect_and_save_stats(
         v11_ledger_path=_ledger_path("v11_ledger.json"),
         persist_state=not offline,  # con --offline los precios son de cache: no mover stops
     )
+    stats_report = _attach_intel(stats_report, strategy, v11_cfg, cache_dir, offline, today)
     informe = _render_stats(stats_report, show_context=show_context, include_json=False)
     if out is not None:
         path = out
@@ -228,6 +238,46 @@ def _collect_and_save_stats(
     if summary_path is not None:
         typer.echo(f"  resumen escrito en {summary_path}")
     return stats_report, path, json_path
+
+
+def _attach_intel(
+    stats_report: StatsReport,
+    strategy: StrategyConfig,
+    v11_cfg: Any,
+    cache_dir: Path | None,
+    offline: bool,
+    today: dt.date,
+) -> StatsReport:
+    """Suma al informe las fuentes automaticas (SEC, titulares, tesis) e imprime lo critico. Best effort."""
+    cfg = strategy.intel
+    if not cfg.enabled or not stats_report.rows:
+        return stats_report
+    held = [row.ticker for row in stats_report.rows]
+    names = {row.ticker: (str(row.fields.get("name")) if row.fields.get("name") else None) for row in stats_report.rows}
+    instruments = set(v11_cfg.core_tickers + v11_cfg.gold_tickers + v11_cfg.bond_tickers) if v11_cfg is not None else set()
+    theses = thesis_store.specs(
+        _ledger_path("tesis.yaml"), held, names, today, persist=not offline, skip=sorted(instruments)
+    )
+    typer.echo("  fuentes automaticas: SEC (EDGAR), titulares (Google News) y tesis...")
+    intel = intel_service.collect(
+        held,
+        {row.ticker: row.fields for row in stats_report.rows},
+        names,
+        cfg,
+        sec=sec_provider_from_project(cache_dir, offline=offline),
+        news=news_provider_from_project(cache_dir, offline=offline),
+        today=today,
+        theses=theses,
+        instruments=instruments,
+    )
+    for line in intel_view.critical_lines(intel):
+        typer.secho(f"  ALERTA {line}", fg=typer.colors.RED)
+    missing = intel_view.missing_motives(intel)
+    if missing:
+        typer.secho(
+            f"  tesis sin motivo escrito en state/tesis.yaml: {', '.join(missing)}", fg=typer.colors.YELLOW
+        )
+    return dataclasses.replace(stats_report, intel=intel)
 
 
 @app.command("stats")
@@ -407,6 +457,60 @@ def _update_journal(
     return lines
 
 
+def _cached_closes(tickers: Sequence[str]) -> dict[str, dict[dt.date, float]]:
+    """Cierres en cache (ajustados por splits) por ticker; los que no esten en la cache quedan fuera."""
+    cache = BarsCache(Path(__file__).resolve().parents[2] / "cache" / "bars")
+    out: dict[str, dict[dt.date, float]] = {}
+    for ticker in tickers:
+        path = cache.path_for(to_yahoo_symbol(ticker))
+        if not path.is_file():
+            continue
+        series: dict[dt.date, float] = {}
+        for line in path.read_text(encoding="utf-8").splitlines()[1:]:
+            fields = line.split(",")
+            if len(fields) > 4:
+                try:
+                    series[dt.date.fromisoformat(fields[0][:10])] = float(fields[4])
+                except ValueError:
+                    continue
+        out[ticker] = series
+    return out
+
+
+def _update_judgment_journal(
+    parsed: Any,
+    stats_report: StatsReport,
+    today: dt.date,
+    horizons: Sequence[int],
+    *,
+    persist: bool,
+) -> list[str]:
+    """Guarda las recomendaciones del validador de hoy y devuelve la tabla de aciertos a 20/60 sesiones vs SPY."""
+    path = _ledger_path("diario_juicio.jsonl")
+    entries = load_journal(path)
+    if parsed is not None:
+        recommendations = {
+            ticker: text for ticker in parsed.tickers if (text := parsed.recommendation(ticker)) is not None
+        }
+        v11 = stats_report.compliance.get("v11")
+        rows = v11.get("positions") if isinstance(v11, dict) else None
+        closes = {
+            str(r["ticker"]): float(r["price"])
+            for r in (rows if isinstance(rows, list) else [])
+            if isinstance(r, dict) and isinstance(r.get("price"), (int, float))
+        }
+        new = judgment_journal.make_entries(today, recommendations, closes)
+        if new:
+            entries = judgment_journal.merge(entries, new)
+            if persist:
+                save_journal(path, entries)
+    if not entries:
+        return []
+    prices = _cached_closes(sorted({str(e.get("ticker")) for e in entries} | {"SPY"}))
+    rows_out = judgment_journal.summary(entries, prices, horizons=horizons, today=today)
+    return judgment_journal.render_lines(rows_out, len(entries))
+
+
 def _v11_stops(stats_report: StatsReport) -> dict[str, float]:
     """Stop duro v11 por ticker (ledger, solo sube); vacio si v11 no esta activo."""
     v11 = stats_report.compliance.get("v11")
@@ -564,6 +668,11 @@ def review(
         equity_clp=model.cash_balance_clp + model.open_value_clp,
         pocket_pct=v11_cfg.free_pocket_pct if v11_cfg is not None else None,
     )
+    held = [row.ticker for row in stats_report.rows]
+    parsed = parse_notes(notes, held) if notes else None
+    judgment_lines = _update_judgment_journal(
+        parsed, stats_report, today, strategy.intel.judgment_horizons, persist=not offline
+    )
     informe = render_review(
         stats_report,
         orders,
@@ -571,9 +680,8 @@ def review(
         stop_kind=stop_tipo,
         journal_lines=journal_lines,
         deviation_lines=deviations,
+        judgment_lines=judgment_lines,
     )
-    held = [row.ticker for row in stats_report.rows]
-    parsed = parse_notes(notes, held) if notes else None
     if parsed is not None and (parsed.sections or parsed.tickers):
         for gap in coverage_gaps(parsed, held):
             typer.secho(f"  cobertura: {gap}", fg=typer.colors.YELLOW)
@@ -605,12 +713,29 @@ def validar(
         Path | None,
         typer.Option("--cache-dir", help="Donde viven las velas cacheadas. Por defecto cache/bars."),
     ] = None,
+    seleccion: Annotated[
+        bool,
+        typer.Option(
+            "--seleccion",
+            help="Agrega el backtest point-in-time del screen con estados financieros XBRL de la SEC (la primera vez descarga ~330 tablas, 5-10 min).",
+        ),
+    ] = False,
+    factores: Annotated[
+        bool,
+        typer.Option(
+            "--factores",
+            help="Agrega el laboratorio de factores (que predice, a 1/3/6/12 meses) y el backtest del screen por factores (S&P 500 + S&P 400).",
+        ),
+    ] = False,
+    desde: Annotated[str, typer.Option("--desde", help="Inicio del backtest de seleccion (AAAA-MM-DD).")] = "2012-06-01",
+    top: Annotated[int, typer.Option("--top", min=3, max=50, help="Candidatos por mes en el backtest de seleccion.")] = 10,
 ) -> None:
     """Validacion offline de la reforma: backtest de cartera y calibracion de los golpes de estres.
 
     Usa solo las velas de ``cache/bars`` (~10 s). Escribe ``output/validacion_<fecha>.md`` con la tabla del satelite y de las
     mezclas nucleo + satelite + defensivo contra comprar y mantener SPY, y las peores caidas por canasta. Sirve para revisar
-    los parametros de ``config/v11.yaml`` (riesgo, regimen, golpes y topes de estres) cuando cambien.
+    los parametros de ``config/v11.yaml`` (riesgo, regimen, golpes y topes de estres) cuando cambien. Con ``--seleccion``
+    agrega el backtest de la seleccion del screen (puertas + score) con fundamentales historicos de la SEC.
     """
     from swing.services.cartera_backtest import run as run_cartera
     from swing.services.estres_calibracion import run as run_estres
@@ -624,16 +749,52 @@ def validar(
         )
         raise typer.Exit(code=1)
     now = dt.datetime.now()
-    text = "\n\n".join(
-        [
-            run_cartera(bars_dir),
-            run_estres(bars_dir, config_dir / "factors.yaml"),
-            f"_Generado {now:%Y-%m-%d %H:%M}. No es asesoria financiera personalizada._",
-        ]
-    )
+    parts = [run_cartera(bars_dir), run_estres(bars_dir, config_dir / "factors.yaml")]
+    if seleccion:
+        from swing.services.seleccion_backtest import run as run_seleccion
+
+        try:
+            strategy = load_strategy(config_dir / "strategy.yaml")
+            start = dt.date.fromisoformat(desde)
+        except (ConfigError, ValueError) as exc:
+            typer.secho(f"FALLA  {exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from exc
+        parts.append(
+            run_seleccion(
+                strategy,
+                bars_dir.parent,
+                sec_provider_from_project(bars_dir),
+                today=dt.date.today(),
+                start=start,
+                top=top,
+                progress=typer.echo,
+            )
+        )
+    if factores:
+        from swing.services.factor_lab import run as run_factores
+
+        try:
+            strategy_f = load_strategy(config_dir / "strategy.yaml")
+            start_f = dt.date.fromisoformat(desde)
+        except (ConfigError, ValueError) as exc:
+            typer.secho(f"FALLA  {exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from exc
+        parts.append(
+            run_factores(
+                strategy_f.factores,
+                bars_dir.parent,
+                sec_provider_from_project(bars_dir),
+                today=dt.date.today(),
+                start=start_f,
+                progress=typer.echo,
+            )
+        )
+    parts.append(f"_Generado {now:%Y-%m-%d %H:%M}. No es asesoria financiera personalizada._")
+    text = "\n\n".join(parts)
     target = _output_dir() / f"validacion_{now:%Y%m%d-%H%M%S}.md"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text + "\n", encoding="utf-8")
+    _prune_outputs(target.parent, keep=(target,))
     typer.echo(f"Validacion escrita en {target}")
 
 
@@ -870,8 +1031,27 @@ def _run_screener(
     except ConfigError as exc:
         typer.secho(f"FALLA  config: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
-    threshold = strategy.screener.min_composite_score if min_score is None else min_score
-    tickers, themes, origin = _resolve_universe(breadth, watchlist, themes_file, cache_dir, offline)
+    factor_cfg = strategy.factores
+    factor_mode = factor_cfg.enabled and breadth in {"sp500", "amplio"}
+    threshold = (0.0 if factor_mode else strategy.screener.min_composite_score) if min_score is None else min_score
+    members: list[Member] = []
+    if factor_mode:
+        members = broad_members(cache_dir.parent if cache_dir is not None and cache_dir.name == "bars" else cache_dir, offline=offline)
+        if factor_cfg.universe == "sp500":
+            members = [m for m in members if m.index == "sp500"]
+        if not members:
+            typer.secho("  aviso: sin universo amplio; uso el screen clasico", fg=typer.colors.YELLOW)
+            factor_mode = False
+    if factor_mode:
+        tickers = tuple(m.ticker for m in members)
+        # Los temas de config/themes.yaml (los que usa el tope de tema de v11) mandan; el sector GICS solo completa.
+        themes = ThemesConfig(
+            themes={**{m.ticker: _factor_theme(m.sector) for m in members}, **themes_file.themes},
+            aliases=themes_file.aliases,
+        )
+        origin = f"factores:{factor_cfg.universe} (S&P 500 + S&P 400)" if factor_cfg.universe == "amplio" else "factores:sp500"
+    else:
+        tickers, themes, origin = _resolve_universe(breadth, watchlist, themes_file, cache_dir, offline)
     typer.secho(f"universo base: {origin} ({len(tickers)} tickers)", fg=typer.colors.BLUE)
 
     provider = provider_from_project(cache_dir, offline=offline)
@@ -886,15 +1066,48 @@ def _run_screener(
             frames[name] = frame
 
     fprovider = fundamentals_provider_from_project(cache_dir, offline=offline)
-    # Solo los que pasan el tecnico usan fundamentales: pedir el resto es ~500
-    # llamadas a Yahoo que no cambian el ranking y exponen al rate-limit.
-    fundamentals = fprovider.get_many(list(technical_survivors(frames, strategy)), today=today)
-    limit = top if top is not None else strategy.screener.top
-    # Se rankea todo lo que pasa y el recorte se hace aca: si el blackout de
-    # earnings saca a alguien, entra el siguiente del ranking.
-    result = rank_candidates(
-        frames, themes.themes, strategy, top=len(frames) or 1, fundamentals=fundamentals, min_score=threshold
-    )
+    factor_views: dict[str, Any] = {}
+    control_tickers: list[str] = []
+    factor_summary: dict[str, Any] = {}
+    if factor_mode:
+        ranking = factor_screen.rank(
+            members,
+            frames,
+            provider.cache.root,
+            sec_provider_from_project(cache_dir, offline=offline),
+            factor_cfg,
+            today,
+            typer.echo,
+            rs_percentiles=relative_strength_percentiles(frames, strategy.gates.rs_lookback_days),
+            rs_lookback=strategy.gates.rs_lookback_days,
+            themes=themes.themes,
+        )
+        kept = [c for c in ranking.candidates if (c.composite or 0.0) >= threshold]
+        result = DiscoveryResult(
+            candidates=tuple(kept), evaluated=ranking.evaluated, kept=len(kept), scored=len(ranking.candidates)
+        )
+        factor_views = dict(ranking.views)
+        control_tickers = list(ranking.passed_tickers)
+        factor_summary = {
+            "with_factors": ranking.with_factors,
+            "passed": ranking.passed,
+            "out": ranking.out_reasons,
+            "weights": dict(factor_cfg.weights),
+        }
+        limit = top if top is not None else factor_cfg.top
+        # Yahoo solo para el recorte final (revision de EPS, potencial y fecha de resultados).
+        fundamentals = fprovider.get_many([c.ticker for c in kept[: limit * 3]], today=today)
+    else:
+        # Solo los que pasan el tecnico usan fundamentales: pedir el resto es ~500
+        # llamadas a Yahoo que no cambian el ranking y exponen al rate-limit.
+        fundamentals = fprovider.get_many(list(technical_survivors(frames, strategy)), today=today)
+        limit = top if top is not None else strategy.screener.top
+        # Se rankea todo lo que pasa y el recorte se hace aca: si el blackout de
+        # earnings saca a alguien, entra el siguiente del ranking.
+        result = rank_candidates(
+            frames, themes.themes, strategy, top=len(frames) or 1, fundamentals=fundamentals, min_score=threshold
+        )
+        control_tickers = [c.ticker for c in result.candidates]
     blackout = strategy.gates.earnings_entry_blackout_sessions
     correlations = _portfolio_correlations(
         portfolio, provider, series, [c.ticker for c in result.candidates], today, strategy.screener.correlation_sessions
@@ -906,7 +1119,7 @@ def _run_screener(
     held_out: list[str] = []
     theme_capped: list[str] = []
     theme_counts: dict[str, int] = {}
-    max_per_theme = strategy.screener.max_per_theme
+    max_per_theme = factor_cfg.max_per_sector if factor_mode else strategy.screener.max_per_theme
     earnings: dict[str, dt.date] = {}
     to_earnings: dict[str, int | None] = {}
     # Cruce con la cartera (best effort): los tickers abiertos no se proponen de nuevo y
@@ -920,6 +1133,13 @@ def _run_screener(
     source_available = not offline
     # R11: un ticker que salio por stop duro espera ``reentry_cooldown_sessions`` antes de volver.
     reentry_wait: dict[str, int] = {}
+    # Fuente primaria: un documento critico o alto de la SEC reciente (o una advertencia de continuidad) saca al
+    # candidato antes de proponerlo; entra el siguiente del ranking.
+    intel_cfg = strategy.intel
+    sec = sec_provider_from_project(cache_dir, offline=offline) if intel_cfg.enabled and intel_cfg.screen_alert_days > 0 else None
+    sec_since = today - dt.timedelta(days=intel_cfg.screen_alert_days)
+    candidate_intel: dict[str, dict[str, Any]] = {}
+    sec_out: list[str] = []
     v11_cfg = load_v11(config_dir / "v11.yaml")
     if v11_cfg is not None:
         reentry_wait = v11_reentry_blocked(load_v11_closed(_ledger_path("v11_ledger.json")), today, v11_cfg)
@@ -936,6 +1156,20 @@ def _run_screener(
         if not theme_allowed(candidate.theme, theme_counts, max_per_theme):
             theme_capped.append(candidate.ticker)
             continue
+        if sec is not None:
+            info = intel_service.sec_info(
+                sec,
+                candidate.ticker,
+                since=sec_since,
+                min_severity="media",
+                report_day=None,
+                going_concern=intel_cfg.screen_check_going_concern,
+            )
+            blockers = intel_view.screen_blockers(info)
+            if blockers:
+                sec_out.append(f"{candidate.ticker} ({'; '.join(blockers)})")
+                continue
+            candidate_intel[candidate.ticker] = info
         earnings.update(_candidate_earnings(provider, [candidate.ticker], offline))
         day = earnings.get(candidate.ticker)
         sessions = sessions_to_earnings(calendar, today, day) if day is not None else None
@@ -994,7 +1228,8 @@ def _run_screener(
             fg=typer.colors.YELLOW,
         )
     max_theme = v11_cfg.max_theme_pct if v11_cfg is not None else 25.0
-    over_cap = {theme: pct for theme, pct in theme_pct.items() if pct > max_theme}
+    # "sin_tema" junta lo que no tiene tema (ETF del nucleo, oro, otros): no es una concentracion.
+    over_cap = {theme: pct for theme, pct in theme_pct.items() if pct > max_theme and theme != "sin_tema"}
     if over_cap and candidates:
         temas = ", ".join(f"{theme} {pct:.1f} %" for theme, pct in sorted(over_cap.items(), key=lambda kv: -kv[1]))
         flagged = [c.ticker for c in candidates if c.theme in over_cap]
@@ -1009,6 +1244,8 @@ def _run_screener(
             f"  aviso: earnings dentro del blackout ({blackout} sesiones): {', '.join(near)}",
             fg=typer.colors.YELLOW,
         )
+    if sec_out:
+        typer.secho(f"  fuera por alerta de la SEC: {', '.join(sec_out)}", fg=typer.colors.YELLOW)
     if result.rejected:
         muestra = ", ".join(
             f"{r.ticker}({r.reasons[0].reason.value}: {r.reasons[0].detail})" for r in result.rejected[:8]
@@ -1048,7 +1285,31 @@ def _run_screener(
     typer.echo(f"Candidatos escritos en {path}")
     _echo_diff(diff)
 
-    tracking, tracked_days = _screen_tracking(provider, series, candidates, today, strategy.screener.track_horizons, offline)
+    revisions = {c.ticker: eps_revision(f) if (f := fundamentals.get(c.ticker)) is not None else None for c in candidates}
+    if intel_cfg.enabled and intel_cfg.news_enabled and candidates:
+        news = news_provider_from_project(cache_dir, offline=offline)
+        since_news = dt.datetime.combine(today - dt.timedelta(days=intel_cfg.news_days), dt.time())
+        for candidate in candidates:
+            raw_news = news.headlines(candidate.ticker, None, days=intel_cfg.news_days)
+            selected = news_select(raw_news or [], limit=intel_cfg.news_max_items, since=since_news)
+            candidate_intel.setdefault(candidate.ticker, {})["news"] = [h.to_dict() for h in selected]
+    weighted = [f for f, w in factor_cfg.weights.items() if w] if factor_mode else []
+    tracking_extras = {
+        t: {"factors": {f: round(v.percentiles[f], 3) for f in weighted if f in v.percentiles}}
+        for t, v in factor_views.items()
+    }
+    tracking, tracked_days, by_rank, by_revision, vs_control = _screen_tracking(
+        provider,
+        series,
+        candidates,
+        today,
+        strategy.screener.track_horizons,
+        offline,
+        revisions,
+        extras=tracking_extras,
+        control=control_tickers,
+        mode="factores" if factor_mode else "clasico",
+    )
     sizing, context = _screen_strategy_context(config_dir)
     config_hash = meta.get("config_hash")
     screen_report = ScreenReport(
@@ -1076,6 +1337,14 @@ def _run_screener(
         candidates_path=str(path),
         tracking=tracking,
         tracked_days=tracked_days,
+        tracking_by_rank=by_rank,
+        tracking_by_revision=by_revision,
+        tracking_vs_control=vs_control,
+        sec_out=sec_out,
+        intel=candidate_intel,
+        revisions=revisions,
+        factor_views={t: v for t, v in factor_views.items() if t in {c.ticker for c in candidates}},
+        factor_summary=factor_summary,
         sizing=sizing,
         context=context,
         sma50={
@@ -1090,6 +1359,11 @@ def _run_screener(
     typer.echo(f"Informe escrito en {screen_md}")
     if md_out is None:
         _prune_outputs(_output_dir(), keep=(screen_md,))
+
+
+def _factor_theme(sector: str) -> str:
+    text = sector.strip().lower().replace(" ", "_").replace("-", "_").replace("/", "_")
+    return text or "sin_tema"
 
 
 def _candidate_payload(
@@ -1164,16 +1438,28 @@ def _screen_tracking(
     today: dt.date,
     horizons: Sequence[int],
     offline: bool,
-) -> tuple[list[HorizonSummary], int]:
-    """Guarda el top de hoy (si no es ``--offline``) y resume que paso con los anteriores contra el SPY."""
+    revisions: Mapping[str, float | None] | None = None,
+    *,
+    extras: Mapping[str, Mapping[str, Any]] | None = None,
+    control: Sequence[str] = (),
+    mode: str | None = None,
+) -> tuple[list[HorizonSummary], int, list[GroupSummary], list[GroupSummary], list[GroupSummary]]:
+    """Guarda el top de hoy (si no es ``--offline``) y resume que paso con los anteriores contra el SPY.
+
+    Ademas del total, separa por tramo de puesto (mide el orden del ranking), por revision de EPS (prueba del factor) y
+    contra la canasta de control (todo lo que paso los filtros ese dia, sin ordenar).
+    """
     path = _ledger_path("diario_screen.jsonl")
     entries = load_journal(path)
     if not offline and candidates:
-        entries = screen_journal.merge(entries, screen_journal.make_entries(today, candidates))
+        new = screen_journal.make_entries(today, candidates, revisions, extras=extras, control=control, mode=mode)
+        entries = screen_journal.merge(entries, new)
         save_journal(path, entries)
     if not entries:
-        return [], 0
-    wanted = sorted({str(e.get("ticker")) for e in entries} | {"SPY"})
+        return [], 0, [], [], []
+    tops = {str(e.get("ticker")) for e in entries if e.get("kind") != "control"}
+    controls = {str(t) for e in entries if e.get("kind") == "control" for t in e.get("tickers") or []}
+    wanted = sorted(tops | {"SPY"} | {t for t in controls if t in series})  # el control no se descarga aparte
     missing = [t for t in wanted if t not in series]
     fetched, _ = _collect_series(provider, missing, today - dt.timedelta(days=BACKTEST_WARMUP_DAYS), today)
     prices: dict[str, dict[dt.date, float]] = {}
@@ -1182,7 +1468,10 @@ def _screen_tracking(
         if bars is not None:
             prices[ticker] = {b.date: b.close for b in bars}
     summary = screen_journal.outcomes(entries, prices, horizons=horizons, today=today)
-    return summary, len({str(e.get("date")) for e in entries})
+    by_rank = screen_journal.outcomes_by_rank(entries, prices, horizons=horizons, today=today)
+    by_revision = screen_journal.outcomes_by_revision(entries, prices, horizons=horizons, today=today)
+    vs_control = screen_journal.outcomes_vs_control(entries, prices, horizons=horizons, today=today)
+    return summary, len({str(e.get("date")) for e in entries}), by_rank, by_revision, vs_control
 
 
 def _candidate_rows(path: Path) -> list[dict[str, object]]:

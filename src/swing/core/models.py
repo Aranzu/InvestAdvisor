@@ -271,6 +271,9 @@ class ScoreAnchors(StrictModel):
     # 5 = venta). Menor es mejor. Con defaults para no romper configs viejas.
     rec_good: float = Field(default=1.5, ge=1.0, le=5.0)
     rec_bad: float = Field(default=3.5, ge=1.0, le=5.0)
+    # Revision a 60 dias del consenso de EPS del proximo ano (fraccion); solo entra con ``use_revisions``.
+    revision_good: float = 0.05
+    revision_bad: float = -0.05
 
     @model_validator(mode="after")
     def _check(self) -> ScoreAnchors:
@@ -289,6 +292,7 @@ class ScoreAnchors(StrictModel):
             ("rev_growth", self.rev_growth_good, self.rev_growth_bad),
             ("eps_growth", self.eps_growth_good, self.eps_growth_bad),
             ("upside", self.upside_good, self.upside_bad),
+            ("revision", self.revision_good, self.revision_bad),
         )
         for name, good, bad in higher_better:
             if good <= bad:
@@ -372,6 +376,9 @@ class FundamentalsConfig(StrictModel):
     """F-Score de Piotroski minimo (v11: 7). ``None`` desactiva la puerta."""
     min_f_score_computed: int = Field(default=7, ge=1, le=9)
     """Senales minimas calculables para confiar en el F-Score; con menos, se rechaza."""
+    use_revisions: bool = False
+    """Suma la revision del consenso de EPS (60 dias) al bloque de proyecciones. Apagado hasta que el seguimiento del
+    screen (`diario_screen.jsonl`, que guarda la revision de cada candidato) muestre que ordena mejor."""
     require_target: bool
     require_fundamentals: bool
     score: ScoreAnchors
@@ -428,6 +435,94 @@ class IndicatorsConfig(StrictModel):
     swing_low_days: int = Field(ge=2, le=200)
 
 
+class ThesisRules(StrictModel):
+    """Umbrales con que ``review`` evalua la tesis de cada posicion (``state/tesis.yaml`` puede sobrescribirlos).
+
+    *Rota* = evidencia dura (perdida operativa, advertencia de continuidad, documento critico de la SEC).
+    *En riesgo* = deterioro que pide un veredicto escrito, no una venta.
+    """
+
+    margin_yoy_risk_bps: float = -500.0
+    """Caida interanual del margen operativo (pb) desde la que la tesis queda en riesgo."""
+    eps_revision_risk_pct: float = -10.0
+    """Revision a 60 dias del EPS del proximo ano (%) desde la que la tesis queda en riesgo."""
+    guidance_risk_pct: float = -5.0
+    """Guia de la empresa bajo el consenso (%) desde la que la tesis queda en riesgo."""
+    revenue_growth_floor_pct: float = 0.0
+    """Crecimiento de ingresos (%) bajo el cual la tesis queda en riesgo."""
+    net_debt_jump_pct: float = 50.0
+    """Alza de la deuda neta en el trimestre (% de la deuda neta previa) que pone la tesis en riesgo."""
+
+
+class IntelConfig(StrictModel):
+    """Fuentes automaticas: SEC (primaria), noticias (secundaria) y evaluacion de la tesis."""
+
+    enabled: bool = True
+    sec_lookback_days: int = Field(default=30, ge=1, le=365)
+    """Ventana de documentos de la SEC que se listan como alerta en ``stats``/``review``."""
+    sec_min_severity: Literal["critica", "alta", "media", "info"] = "media"
+    going_concern_check: bool = True
+    """Busca la advertencia de continuidad (*going concern*) en el ultimo 10-Q/10-K."""
+    news_enabled: bool = True
+    news_days: int = Field(default=7, ge=1, le=30)
+    news_max_items: int = Field(default=4, ge=0, le=20)
+    screen_alert_days: int = Field(default=120, ge=0, le=730)
+    """El screen descarta candidatos con un documento critico o alto de la SEC en esta ventana (0 = no revisa)."""
+    screen_check_going_concern: bool = True
+    thesis: ThesisRules = Field(default_factory=ThesisRules)
+    judgment_horizons: list[int] = Field(default_factory=lambda: [20, 60])
+    """Sesiones a las que se mide el diario de juicio (recomendaciones del validador)."""
+
+
+def _default_factor_weights() -> dict[str, float]:
+    # Recalibrado 2026-12-06 con ``swing validar --factores`` (2012-2026, S&P 500 + S&P 400): accruals fue el unico
+    # factor con IC 95 % > 0 en los 4 horizontes; SUE, aceleracion de ventas y momentum, positivos sin significancia;
+    # valor clasico, ROIC, F-Score y baja volatilidad no predijeron. FCF yield queda como unico factor de precio.
+    # Sin sesgo de supervivencia (membresia historica y dividendos) ninguno es significativo: se mantienen sin sobreajustar.
+    return {
+        "accruals": 2.0,
+        "sue": 1.0,
+        "rev_accel": 1.0,
+        "mom_12_1": 1.0,
+        "fcf_yield": 1.0,
+    }
+
+
+class FactorScreenConfig(StrictModel):
+    """Screen por factores (``core.factores``): pesos medidos con ``swing validar --factores`` y filtros de riesgo.
+
+    El score es el promedio ponderado de los percentiles de cada factor dentro de su sub-industria (o sector). Un peso
+    negativo invierte el factor. Los filtros solo sacan riesgo (perdidas, caja negativa, tendencia rota, iliquidez);
+    no exigen estar cerca del maximo ni un F-Score alto, para no dejar fuera lo que esta a buen precio.
+    """
+
+    enabled: bool = True
+    universe: Literal["amplio", "sp500"] = "amplio"
+    weights: dict[str, float] = Field(default_factory=_default_factor_weights)
+    min_weight_share: float = Field(default=0.6, gt=0.0, le=1.0)
+    require_positive_operating_income: bool = True
+    require_positive_fcf: bool = True
+    require_above_sma200: bool = True
+    min_adv_usd: float = Field(default=20e6, ge=0.0)
+    min_price: float = Field(default=5.0, ge=0.0)
+    min_market_cap: float = Field(default=2e9, ge=0.0)
+    max_per_sector: int = Field(default=3, ge=1, le=50)
+    top: int = Field(default=15, ge=3, le=100)
+    hold_months: int = Field(default=6, ge=1, le=24)
+    """Horizonte de tenencia con que se mide el backtest (las primas de valor y calidad pagan a 6-12 meses)."""
+
+    @model_validator(mode="after")
+    def _check(self) -> FactorScreenConfig:
+        from swing.core.factores import FACTORS
+
+        unknown = sorted(set(self.weights) - set(FACTORS))
+        if unknown:
+            raise ValueError(f"factores.weights: factores desconocidos {unknown}; validos: {sorted(FACTORS)}")
+        if not any(self.weights.values()):
+            raise ValueError("factores.weights no puede ser todo 0")
+        return self
+
+
 class StrategyConfig(StrictModel):
     """``config/strategy.yaml``: datos, indicadores, screener y contexto de mercado.
 
@@ -440,6 +535,8 @@ class StrategyConfig(StrictModel):
     gates: GatesConfig
     fundamentals: FundamentalsConfig
     screener: ScreenerConfig
+    intel: IntelConfig = Field(default_factory=IntelConfig)
+    factores: FactorScreenConfig = Field(default_factory=FactorScreenConfig)
 
 
 # --------------------------------------------------------------------------- #

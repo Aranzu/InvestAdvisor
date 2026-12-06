@@ -40,7 +40,7 @@ ordenes.
 | Estructura | objetivo: nucleo (ETF S&P 500) 35 %, satelite ~30 %, defensivo (oro y renta fija) 20 %, caja 10-15 %. Los ETF de nucleo, oro y renta fija no llevan stop, alarma ni peso maximo y **nunca son desvio**. Instrumentos en XTB segun sus fichas (verificar ticker y moneda): nucleo CSPX.UK, VUSA.UK, SPXS.UK, P500.DE; oro EGLN.UK, SGLD.UK, GBSE.IT, GLDM; renta fija IB01.UK (letra corta), CBU0.UK, AGGU.UK, DTLA.UK. Compras fuera de las reglas solo desde un **bolsillo libre** de 3 % del patrimonio (con stop definido antes y 24 horas de espera); sobre eso es **desvio** | |
 | Factor IA | tope de **30 %** que **solo bloquea compras** en el factor (sin escalones de fecha) | |
 | Regimen | SPY bajo su SMA200: las compras siguen permitidas pero con **la mitad del riesgo** (el backtest de cartera no mostro que bloquear ayude); el aporte va a caja | |
-| Seleccion | F-Score de Piotroski >= 7, margen operativo > 0, FCF de 12 meses > 0, momentum 12-1 en el tercio superior, sobre SMA200 | |
+| Seleccion | S&P 500 + S&P 400; filtros de riesgo: utilidad operativa > 0, FCF de 12 meses > 0, sobre SMA200, liquidez; score por percentil en su sub-industria: accruals 2, SUE 1, aceleracion de ventas 1, momentum 12-1 1, FCF yield 1; maximo 3 por sector | no validada |
 | Orden de candidatos | 85 % fundamental (valor vs su industria o sector y FCF/capitalizacion 30, calidad 35, crecimiento 25, analistas 10) y 15 % baja correlacion con mi cartera (60 sesiones); el momentum solo filtra. Sin validar | |
 
 Las posiciones previas a v11 tienen un stop nuevo anclado al precio de la primera sesion v11: por eso el riesgo
@@ -64,6 +64,11 @@ Lee el archivo completo antes de analizar. Usa estas secciones:
 - **Earnings, analistas y deterioro de tesis (V1)**: FCF, margen operativo (base trimestral), ingresos,
   `Ultimo reporte` y `Documento` (enlace al comunicado/10-Q). Un `-` en Documento significa que no hubo un
   documento ligado a la fecha de resultados: **no lo reemplaces por otro**.
+- **Fuentes automaticas: SEC, tesis y titulares**: documentos de la SEC de 30 dias con su gravedad (critica: NT 10-Q/10-K,
+  8-K 4.01/4.02/3.01/1.03; alta: 8-K 2.06/2.04/5.02/1.01, enmiendas), el comunicado de resultados en EDGAR y el ultimo
+  10-Q/10-K (PRIMARIA); advertencia de continuidad; titulares de Google News (SECUNDARIA; **!** = hecho a confirmar) y el
+  **estado de la tesis** (ROTA = perdida operativa sostenida o continuidad; REVISAR = documento critico por leer; EN RIESGO =
+  deterioro medible; INTACTA). Ningun estado vende: cada ROTA/REVISAR pide tu veredicto escrito.
 - **Posicion y valuacion** y **Lotes y promedio a la baja**: acciones, costo, entrada, retornos.
 - **Mercado**: SPY vs SMA200, VIX, 10Y, DXY, USD/CLP. Un benchmark "sospechoso" no cuenta.
 - **Datos incompletos / cobertura**: declaralos; una fila con aviso es provisional.
@@ -76,8 +81,8 @@ operativo) no cuenta hasta separar lo puntual; (4) crecimientos > 300 % suelen s
 operativo Y/Y cerca de -300 pb se confirma con el documento primario antes de contarlo.
 
 ## 4. INVESTIGACION (si tienes busqueda web)
-Cobertura: **todas** las posiciones llevan su documento primario del ultimo reporte y al menos 1 consulta de
-noticias con su proximo catalizador; las con alerta (alarma -20 %, stop cerca, earnings <= 5 sesiones, sobrepeso,
+Cobertura: **todas** las posiciones llevan su documento primario del ultimo reporte (usa el enlace EDGAR del stats) y
+su proximo catalizador; los titulares de la semana ya vienen en el stats: confirma los marcados **!**; las con alerta (alarma -20 %, stop cerca, earnings <= 5 sesiones, sobrepeso,
 R9, split anunciado) unas 3. Cada consulta lleva mes y ano y **verificas el ano de cada fuente**. Antes de responder,
 revisa que no quede nada sin verificar que pudieras haber buscado (comunicado de la empresa, EDGAR, IR). Fuentes **PRIMARIAS**: comunicados e IR de la empresa, 8-K/6-K/10-Q/10-K
 (sec.gov). **SECUNDARIAS**: prensa y agregadores. Etiqueta cada cifra. Una senal secundaria se informa pero no basta
@@ -128,7 +133,7 @@ decisiones (fecha | ticker | accion | precio ref. | stop duro | motivo | OVERRID
 Primero revisa los **bloqueos** del Panel v11 (mas de 12 posiciones, perdida en estres > 30 %, factor o tema sobre su
 tope, modo defensivo): si hay alguno responde **NO PASA** con la regla y la cifra, y ofrece una
 watchlist con disparador. Si no hay bloqueo, para cada candidato (maximo 3): tesis en 2 lineas y que la invalida;
-cumple F-Score >= 7, margen operativo y FCF positivos, momentum 12-1 y precio sobre la SMA200; compara su P/E con el de su industria y di si se mueve igual que lo que ya tengo; stop duro; tamano
+cumple los filtros de riesgo (utilidad operativa y FCF de 12 meses positivos, precio sobre la SMA200, liquidez); el motor ordena por accruals (utilidad respaldada por caja; sin sesgo de supervivencia ningun factor resulto significativo y el screen no le gano al SPY, asi que es fuente de ideas, no de retorno extra), sorpresa de utilidades, aceleracion de ventas, momentum 12-1 y FCF yield, en percentil dentro de su sub-industria; di a que precio estaria barata contra su propia historia, que crecimiento descuenta el precio y si se mueve igual que lo que ya tengo (seleccion no validada); stop duro; tamano
 (1 % / distancia al stop, nunca sobre 8 %; la mitad con SPY bajo su SMA200); sin earnings en <= 5 sesiones; tema y factor sin superar su tope; sin
 re-entrada en espera (R11). Entrega por candidato: Tema | Por que ahora (2 lineas con datos y fecha) | Entrada |
 Stop duro | Tamano (% y acciones) | Riesgo de evento | Fuente y fecha | Conviccion 4/6/8. No propongas vender

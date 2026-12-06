@@ -26,6 +26,7 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
+from swing.core import intel as intel_view
 from swing.core.commodities import Commodity
 from swing.core.market_context import MarketInstrument, MarketRegime
 
@@ -341,6 +342,9 @@ class StatsReport:
     closed_history: Mapping[str, object] = field(default_factory=dict)
     """Historial cerrado y comparacion con la cartera abierta (revision mensual)."""
 
+    intel: Mapping[str, object] = field(default_factory=dict)
+    """Fuentes automaticas por ticker: documentos de la SEC, titulares y estado de la tesis (``core.intel``)."""
+
     generated_at: dt.datetime = field(default_factory=lambda: dt.datetime.now(dt.UTC).replace(tzinfo=None))
     """Momento de generación del informe (UTC). Útil para saber si los datos son de cierre."""
 
@@ -377,6 +381,7 @@ class StatsReport:
             "maps": dict(self.maps),
             "data_status": dict(self.data_status),
             "closed_history": dict(self.closed_history),
+            "intel": dict(self.intel),
             "rows": [_position_to_dict(row) for row in self.rows],
             "limitations": list(self.limitations),
             "notes": list(self.notes),
@@ -423,6 +428,7 @@ class StatsReport:
             maps=_mapping(data.get("maps")),
             data_status=_mapping(data.get("data_status")),
             closed_history=_mapping(data.get("closed_history")),
+            intel=_mapping(data.get("intel")),
         )
 
 
@@ -803,6 +809,7 @@ def render_stats(report: StatsReport, *, show_context: bool = False, include_jso
                 continue
             lines.extend(_section(title, visible, report.rows, "fields"))
         lines.extend(_earnings_section(report))
+        lines.extend(intel_view.render_section(report.intel))
         lines.extend(_closed_history_section(report))
         lines.extend(_cash_section(report))
         if show_context:
@@ -1644,8 +1651,8 @@ def render_stats_summary(report: StatsReport) -> str:
         lines.append("")
     lines.append("## Documentos primarios del ultimo reporte")
     lines.append("")
-    lines.append("| Ticker | Tipo | Fecha de resultados | Documento |")
-    lines.append("|---|---|---|---|")
+    lines.append("| Ticker | Tipo | Fecha de resultados | Documento | EDGAR (comunicado 8-K / ultimo 10-Q o 10-K) |")
+    lines.append("|---|---|---|---|---|")
     for row in report.rows:
         fields = row.fields
         url = fields.get("last_report_url")
@@ -1659,7 +1666,9 @@ def render_stats_summary(report: StatsReport) -> str:
         )
         lines.append(
             f"| {row.ticker} | {fields.get('last_report_type') or '-'} | "
-            f"{fields.get('last_report_date') or '-'} | {document} |"
+            f"{fields.get('last_report_date') or '-'} | {document} | "
+            f"{intel_view.earnings_doc_cell(report.intel, row.ticker)} |"
         )
     lines.append("")
+    lines.extend(intel_view.render_section(report.intel))
     return "\n".join(lines)

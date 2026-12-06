@@ -43,6 +43,61 @@ Base de pesos: patrimonio (equity XTB, incluye caja). **Ancla** del stop: la ent
 previas a v11, el precio de la primera sesion v11 (se fija una sola vez y el stop solo sube).
 
 ## Capa 2. Seleccion (`swing screen`)
+**Screen por factores (por defecto desde 2026-12-06; `factores` en `config/strategy.yaml`, `core/factores.py`):**
+- **Universo:** S&P 500 + S&P 400 (~900 acciones, sector y sub-industria GICS de Wikipedia).
+- **Factores point-in-time** desde XBRL de la SEC (trimestres 45 dias y anos 90 dias despues del cierre; el Q4 se deriva
+  del anual): 17 factores en 4 bloques (precio, calidad, proyeccion, tecnico), cada uno en **percentil dentro de su
+  sub-industria** (su sector si tiene menos de 8 pares).
+- **Filtros solo de riesgo:** utilidad operativa y FCF de 12 meses > 0, precio sobre la SMA200, liquidez >= 20 MUSD/dia,
+  capitalizacion >= 2.000 MUSD y precio >= 5. Ya no exigen F-Score >= 7 ni el tercio superior de momentum.
+- **Score:** promedio ponderado de percentiles. Pesos recalibrados con `swing validar --factores`: accruals 2, SUE 1,
+  aceleracion de ventas 1, momentum 12-1 1 y FCF yield 1. Maximo 3 por sector y top 15.
+- **Evidencia (`swing validar --factores`, 2012-2026, 2026-12-06):**
+  - **Metodo sin sesgo de supervivencia:**
+    - Cada mes cuentan solo los miembros del S&P 500 y del S&P 400 de esa fecha, segun las tablas de altas y bajas de
+      Wikipedia.
+    - De las 629 empresas que salieron, se recuperan las 201 que siguen cotizando con el mismo nombre en la SEC.
+    - Las 428 adquiridas o quebradas no tienen precios gratuitos y quedan fuera: es el sesgo residual.
+    - Los retornos son totales: incluyen dividendos.
+  - **Resultado:** ningun factor tiene IC 95 % > 0.
+    - *Accruals* (utilidad respaldada por caja) sigue siendo el mas alto (+0,018 a 12 meses), pero su IC cruza 0 y se
+      debilito en la segunda mitad.
+    - Valor clasico, ROIC, F-Score, SUE, momentum y baja volatilidad quedan cerca de 0.
+  - **Backtest (top 15 mantenido 6 meses):** +14,9 % anual contra +14,2 % del SPY con dividendos. El exceso es de +0,1 %/m,
+    con IC [-0,2; +0,4]: **no hay ventaja demostrada**.
+    - Lo que pasa los filtros de riesgo, sin ordenar: +12,2 %.
+    - Medianas (MDY): +10,9 %.
+  - **El sesgo medido:** el mismo screen con el universo de hoy rindio +18,6 % (IC del exceso sobre 0). La version
+    anterior de este documento, con +16,4 %, estaba inflada por la supervivencia.
+  - **Walk-forward** (pesos aprendidos cada mes solo con el pasado): no encontro ningun factor con t >= 2.
+  - **Consecuencia:**
+    - Los pesos se mantienen (accruals 2; el resto 1). Cambiarlos sobre ruido seria sobreajuste.
+    - El screen sirve para **proponer ideas con valoracion y tesis** que el validador juzga, no como fuente de retorno
+      extra.
+    - La evidencia respalda que el nucleo (ETF S&P 500) lleve la mayor parte. La validacion real es el seguimiento hacia
+      adelante contra la canasta de control.
+  - **Datos de la SEC con errores de escala:** algunos emisores etiquetan valores en miles o millones (Con Edison,
+    Medtronic). Al cargar, cada anual se contrasta con sus trimestres y con los ingresos, y se reescala (644 valores en
+    2009-2026).
+  - **Bancos y aseguradoras:**
+    - Se miden sin los factores de flujo de caja y margen (FCF, devengos, EBIT, ROIC, F-Score, utilidad bruta), porque su
+      flujo operativo incluye depositos, primas y prestamos.
+    - El filtro de riesgo usa la utilidad neta. No hay DCF inverso.
+    - Con los pesos actuales no alcanzan cobertura para tener score, y el informe los cuenta aparte.
+  - **Seleccion NO VALIDADA.**
+- **Seguimiento hacia adelante (`state/diario_screen.jsonl`):**
+  - Cada corrida guarda el top con los percentiles de sus factores y una **canasta de control**: todo lo que paso los
+    filtros ese dia, sin ordenar.
+  - El informe compara top, control y SPY a 20 y 60 sesiones; `top - filtros` mide lo que agrega el orden.
+  - Si tras meses el top no le gana al control, ordenar por factores no agrega nada.
+- **Por candidato:**
+  - Valor razonable contra su propia historia: rendimiento de utilidades de 5 anos, en percentiles 25/50/75.
+  - Crecimiento del FCF que el precio descuenta: DCF inverso al 9 %, 10 anos, perpetuidad 2,5 %.
+  - Borrador de tesis desde los percentiles y condiciones medibles que la invalidan. Claude Code lo juzga con el documento
+    primario.
+- Con `factores.enabled: false` vuelve el screen anterior, que se describe a continuacion.
+
+**Screen anterior (respaldo):**
 - **Calidad:** F-Score de Piotroski >= 7 con al menos 7 de 9 senales calculables (datos anuales de Yahoo,
   `core/piotroski.py`), margen operativo > 0 y FCF de los ultimos 12 meses > 0 (el del ultimo trimestre solo si faltan
   trimestres). Un F-Score no calculable se rechaza.
@@ -155,6 +210,33 @@ para que las ordenes no aparezcan y desaparezcan mientras el peso oscila.
 - **Compra fuera de las reglas** (sin `screen`, con bloqueos o sobre el tope de posiciones): el review la lista como desvio. Solo
   cabe en un bolsillo libre de hasta 3 % del patrimonio, con stop definido antes y 24 horas de espera.
 
+## Fuentes automaticas y tesis (cambio 2026-12-06, `config/strategy.yaml` seccion `intel`)
+- **SEC (EDGAR, fuente PRIMARIA, gratuita):** `stats` y `review` leen los documentos presentados por cada posicion en los
+  ultimos 30 dias y los clasifican: **critica** (NT 10-Q/10-K: aviso de atraso; 8-K 4.01 cambio de auditor; 4.02 estados no
+  confiables; 3.01 exclusion de bolsa; 1.03 quiebra), **alta** (8-K 2.06 deterioro, 2.04 aceleracion de deuda, 5.02 ejecutivos,
+  1.01/2.01 contratos y adquisiciones, enmiendas 10-K/A y 10-Q/A) y **media** (emisiones S-1/S-3/424B). Tambien enlazan el
+  comunicado de resultados (8-K 2.02, anexo 99.1) y el ultimo 10-Q/10-K, y buscan la advertencia de continuidad (*going concern*).
+  El agente HTTP es generico (variable `SEC_USER_AGENT` para cambiarlo); nunca se envian datos del usuario.
+- **Titulares (Google News, SECUNDARIA):** hasta 4 por posicion en 7 dias, sin relleno ("acciones para comprar"), primero los que
+  traen un hecho a confirmar (guia, demanda, salida de ejecutivos, emision). Reuters y Bloomberg no tienen API gratuita; Google News
+  los agrega. Un titular **nunca basta** para vender.
+- **Tesis por posicion (`state/tesis.yaml`):** `motivo` (por que se compro), `invalida` (hechos concretos que harian vender) y
+  `umbrales` propios. El motor siembra la entrada de cada posicion nueva y en cada corrida evalua: **ROTA** (perdida operativa en el
+  trimestre y en 12 meses, advertencia de continuidad), **REVISAR** (documento critico de la SEC), **EN RIESGO** (FCF negativo dos
+  trimestres, margen -500 pb interanual, EPS del proximo ano revisado -10 % en 60 dias, guia -5 % bajo consenso, ingresos cayendo,
+  deuda neta +50 % en el trimestre) o **INTACTA**. Ningun estado vende: piden un veredicto escrito (la unica venta obligatoria es R10).
+- **Diario de juicio (`state/diario_juicio.jsonl`):** `review` guarda la recomendacion del validador por posicion (accion,
+  REGLA/JUICIO, conviccion) y mide a 20 y 60 sesiones contra el SPY si acerto (MANTENER si le gano; RECORTAR/VENDER/SALIR si le
+  perdio), por accion, tipo y conviccion; la misma recomendacion repetida cuenta una vez por horizonte.
+- **Screen:** saca a los candidatos con un documento critico o alto de la SEC en 120 dias (salvo nombramientos 5.02 solos) o con
+  advertencia de continuidad; lista sus documentos y titulares; guarda la revision de EPS de cada candidato y mide el seguimiento
+  por **tramo de puesto** (1-3, 4-6, 7+) y por **revision** (> 0 contra <= 0). La revision entra al score solo con
+  `fundamentals.use_revisions: true`, cuando el seguimiento muestre que ordena mejor.
+- **Backtest de la seleccion (`swing validar --seleccion`):** rebalanceo mensual 2012-hoy con el mismo codigo del screen y
+  fundamentales historicos de la SEC (XBRL, cada ejercicio usado 90 dias despues de su cierre; capitalizacion con acciones de
+  portada y splits detectados). Compara el top contra "pasan las puertas", el universo y el SPY con IC bootstrap. Limites:
+  sesgo de supervivencia (S&P 500 de hoy), reexpresiones posteriores, sin consenso historico de analistas ni blackout de earnings.
+
 ## Operacion con el motor
 - **Un solo disparador:** el usuario escribe `review` a Claude Code (skill `revision-cierre`). Corre `swing stats`,
   abre los documentos primarios de las posiciones con alerta, escribe `state/analisis_cierre.md` (primera linea
@@ -169,7 +251,9 @@ para que las ordenes no aparezcan y desaparezcan mientras el peso oscila.
 |---|---|---|
 | Filtro de tendencia (SMA200, SMA50) y regimen SPY | Faber (2007); seguimiento de tendencia | Academica a nivel factor; los umbrales son convencion |
 | Momentum 12-1 | Jegadeesh y Titman (1993); Antonacci | Academica fuerte; riesgo de reversiones bruscas |
-| Calidad (F-Score) | Piotroski (2000); Novy-Marx; Asness | Academica |
+| Calidad (F-Score) | Piotroski (2000); Novy-Marx; Asness | Academica; en el laboratorio propio (2012-2026) no predijo |
+| Accruals (utilidad respaldada por caja) | Sloan (1996) | Academica; el mejor del laboratorio propio, pero sin significancia una vez quitado el sesgo de supervivencia |
+| Sorpresa de utilidades (SUE) | Bernard y Thomas (1989) | Academica; ~0 en el laboratorio propio |
 | Stop por ATR y tope de perdida | Turtle, O'Neil | Convencion |
 | Tamano por riesgo fijo; riesgo abierto total | Turtle, Van Tharp, Elder | Estandar de riesgo |
 | Break-even y trailing Chandelier | LeBeau; practica de swing | Convencion |
@@ -184,8 +268,8 @@ construccion sin crear expectativa. No hay evidencia propia de que la estrategia
    moneda en XTB, y la cobertura de USD/CLP. La letra corta existe en XTB: iShares $ Treasury Bond 0-1yr (IB01.UK).
 1. Backtest con puerta de validacion (expectativa neta, intervalo de confianza, profit factor, SQN). **Hecho el de salidas**
    (`swing backtest-exits`, ~63.000 entradas pareadas del S&P 500, 2009-2026; ver el ultimo `output/backtest_salidas_*.md`).
-   Hecho tambien el de **cartera** (`swing validar`, ver `docs/BACKTEST_CARTERA.md`): sin F-Score ni 2008. Pendiente la
-   seleccion con fundamentales. Originalmente: primero el de
+   Hecho tambien el de **cartera** (`swing validar`, ver `docs/BACKTEST_CARTERA.md`): sin F-Score ni 2008. La seleccion con
+   fundamentales historicos de la SEC corre con `swing validar --seleccion` (2026-12-06; con sesgo de supervivencia). Originalmente: primero el de
    **salidas** (ya hecho; falta la seleccion): solo necesita precios; la seleccion requiere
    fundamentales con fecha original (sin sesgo de anticipacion).
 2. Comparar el diario contra un benchmark en CLP (SPY o ACWI convertidos al USD/CLP del dia).

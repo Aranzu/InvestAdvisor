@@ -67,7 +67,7 @@ def screen_path(when: dt.datetime, out_dir: Path | None = None) -> Path:
 def prune_outputs(directory: Path, *, keep: Iterable[Path] = ()) -> list[Path]:
     """Borra informes generados antiguos y deja solo los vigentes.
 
-    ``stats_*``, ``review_*``, ``screen_*`` y ``resumen_*`` conservan el/los archivo(s) en ``keep``
+    ``stats_*``, ``review_*``, ``screen_*``, ``resumen_*`` y ``validacion_*`` conservan el/los archivo(s) en ``keep``
     o, si no se indica, el mas reciente de cada familia (con su ``.json`` companero).
     Los ``contexto_*`` conservan solo el ultimo dia generado. Devuelve lo eliminado.
     """
@@ -75,7 +75,7 @@ def prune_outputs(directory: Path, *, keep: Iterable[Path] = ()) -> list[Path]:
         return []
     keep_paths = {path.resolve() for path in keep if path is not None}
     removed: list[Path] = []
-    for prefix in ("stats_", "review_", "screen_", "resumen_"):
+    for prefix in ("stats_", "review_", "screen_", "resumen_", "validacion_"):
         files = [path for path in directory.glob(f"{prefix}*") if path.is_file()]
         if not files:
             continue

@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Mapping, Sequence
+from typing import Any
 
 from swing.core.discovery import DiscoveredCandidate, RejectedCandidate
-from swing.core.screen_journal import HorizonSummary
+from swing.core.screen_journal import GroupSummary, HorizonSummary
 
 
 def _num(value: object, digits: int = 2) -> str:
@@ -155,7 +156,158 @@ def _tracking_lines(report: ScreenReport) -> list[str]:
             f"{item.beat_share * 100:.0f} % |"
         )
     lines += ["", "Pocas observaciones y fechas solapadas: no es una prueba hasta acumular meses.", ""]
+    for title, groups, note in (
+        (
+            "Contra todo lo que paso los filtros ese dia (canasta de control, igual peso por fecha)",
+            report.tracking_vs_control,
+            "La prueba central: si el top no le gana a la canasta de control durante meses, ordenar por factores no "
+            "agrega nada sobre filtrar el riesgo. En `top - filtros`, el exceso es top menos control y \"le ganaron\" es "
+            "la fraccion de fechas en que el top supero al control.",
+        ),
+        (
+            "Por tramo de puesto",
+            report.tracking_by_rank,
+            "Si el orden del ranking sirve, los puestos 1-3 deberian ganarle a los 7+ de forma sostenida.",
+        ),
+        (
+            "Por revision del consenso de EPS (60 dias)",
+            report.tracking_by_revision,
+            "Prueba antes de sumar la revision al score (`fundamentals.use_revisions`): solo si los de revision > 0 le "
+            "ganan a los otros durante meses.",
+        ),
+    ):
+        if not groups:
+            continue
+        lines += [f"**{title}:**", "", "| Grupo | Plazo | Medidos | Retorno medio | Exceso vs SPY | Le ganaron al SPY |"]
+        lines.append("|---|---:|---:|---:|---:|---:|")
+        for group in groups:
+            for item in group.summaries:
+                lines.append(
+                    f"| {group.group} | {item.horizon} | {item.picks} | {item.mean_return * 100:+.1f} % | "
+                    f"{item.mean_excess * 100:+.1f} % | {item.beat_share * 100:.0f} % |"
+                )
+        lines += ["", note, ""]
     return lines
+
+
+def _intel_lines(report: ScreenReport) -> list[str]:
+    """Documentos de la SEC y titulares de cada candidato (primaria y secundaria), para la tesis de compra."""
+    if not report.intel:
+        return []
+    lines = ["## Fuentes automaticas de los candidatos", ""]
+    lines.append(
+        "SEC = documentos de los ultimos meses (PRIMARIA; los criticos o altos ya sacaron al candidato del ranking). "
+        "Titulares = Google News (SECUNDARIA: dicen que mirar, no bastan para decidir)."
+    )
+    lines.append("")
+    for candidate in report.candidates:
+        info = report.intel.get(candidate.ticker)
+        if not isinstance(info, Mapping):
+            continue
+        parts: list[str] = []
+        raw_alerts = info.get("alerts")
+        alerts = [a for a in raw_alerts if isinstance(a, Mapping)] if isinstance(raw_alerts, list) else []
+        if alerts:
+            parts.append(
+                "SEC: "
+                + "; ".join(f"[{a.get('form')} {a.get('filed')}]({a.get('url')}) {a.get('meaning')}" for a in alerts[:3])
+            )
+        doc = info.get("earnings_doc")
+        if isinstance(doc, Mapping) and doc.get("url"):
+            parts.append(f"ultimo comunicado de resultados: [{doc.get('form')} {doc.get('filed')}]({doc.get('url')})")
+        raw_heads = info.get("news")
+        heads = [h for h in raw_heads if isinstance(h, Mapping)] if isinstance(raw_heads, list) else []
+        if heads:
+            parts.append(
+                "titulares: "
+                + "; ".join(f"[{_cell(str(h.get('title')))}]({h.get('url')}) ({h.get('source')})" for h in heads[:3])
+            )
+        if parts:
+            lines.append(f"- **{candidate.ticker}:** " + " | ".join(parts))
+    lines.append("")
+    return lines
+
+
+def _money(value: object) -> str:
+    if not isinstance(value, (int, float)):
+        return "-"
+    for limit, suffix in ((1e12, " B"), (1e9, " MM"), (1e6, " M")):
+        if abs(value) >= limit:
+            return f"{value / limit:,.1f}{suffix}"
+    return f"{value:,.0f}"
+
+
+def _factor_lines(report: ScreenReport) -> list[str]:
+    """Valoracion, borrador de tesis y condiciones que la invalidan, por candidato (screen por factores)."""
+    if not report.factor_views:
+        return []
+    summary = report.factor_summary
+    weights = summary.get("weights") or {}
+    lines = [
+        "## Valoracion y tesis por candidato (screen por factores)",
+        "",
+        "Score = promedio ponderado de percentiles dentro de su sub-industria (pesos: "
+        + ", ".join(f"{k} {v:g}" for k, v in weights.items())
+        + f"). {summary.get('with_factors', '-')} empresas con datos de la SEC; {summary.get('passed', '-')} pasan los filtros "
+        "de riesgo (utilidad operativa y FCF > 0, o utilidad neta > 0 en bancos y aseguradoras; sobre la SMA200, liquidez "
+        "y tamano). En la tabla de candidatos, Valor/Calidad/Crec/Proy = bloques precio/calidad/proyeccion/tecnico.",
+        "",
+    ]
+    lines += [
+        "**Seleccion no validada:** en el backtest sin sesgo de supervivencia (`swing validar --factores`: membresia "
+        "historica de los indices y dividendos, 2012-2026) ningun factor fue significativo y el top no le gano al SPY. "
+        "Usalo como fuente de ideas con su valoracion y tesis, no como promesa de retorno extra; la prueba real es el "
+        "seguimiento contra la canasta de control (al final del informe).",
+        "",
+    ]
+    out = summary.get("out") or {}
+    if isinstance(out, dict) and out:
+        lines += ["Fuera del ranking: " + "; ".join(f"{reason} {count}" for reason, count in out.items()) + ".", ""]
+    lines += [
+        "| # | Ticker | Score | Precio | Calidad | Proyeccion | Tecnico | Rinde (utilidades) | FCF / cap. | Valor razonable (p25-p75) | vs hoy | Crec. implicito FCF | Capitalizacion |",
+        "|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|",
+    ]
+    for index, candidate in enumerate(report.candidates, start=1):
+        view = report.factor_views.get(candidate.ticker)
+        if view is None:
+            continue
+        b = view.blocks
+        fair = view.fair
+        fair_cell = f"{fair[0]:,.2f}-{fair[2]:,.2f}" if fair else "-"
+        vs = f"{(fair[1] / candidate.close - 1) * 100:+.0f} %" if fair else "-"
+        ey, fcf = view.factors.get("ey"), view.factors.get("fcf_yield")
+        growth = view.growth_implied
+        lines.append(
+            f"| {index} | {candidate.ticker} | {view.score:.0f} | {_num(b.get('precio'), 0)} | {_num(b.get('calidad'), 0)} | "
+            f"{_num(b.get('proyeccion'), 0)} | {_num(b.get('tecnico'), 0)} | {_pct_frac(ey)} | {_pct_frac(fcf)} | {fair_cell} | {vs} | "
+            f"{_pct_frac(growth)} | {_money(view.base.get('market_cap'))} |"
+        )
+    lines += [
+        "",
+        "Valor razonable = precio al que su rendimiento de utilidades volveria a su percentil 75 / mediana / 25 de 5 anos "
+        "(supone utilidades constantes). Crecimiento implicito = crecimiento anual del FCF por 10 anos que justifica el valor "
+        "de empresa (descuento 9 %, perpetuidad 2,5 %): si es bajo frente a lo que crece el negocio, el precio es exigente "
+        "solo en apariencia. Ambos son referencias, no objetivos de precio.",
+        "",
+        "**Borrador de tesis (lo escribe el motor; el validador lo juzga) y que la invalidaria:**",
+        "",
+    ]
+    for candidate in report.candidates:
+        view = report.factor_views.get(candidate.ticker)
+        if view is None:
+            continue
+        lines.append(f"- **{candidate.ticker}:** {view.thesis}")
+        lines += [f"  - Invalida: {item}." for item in view.invalidates]
+    lines.append("")
+    return lines
+
+
+def _pct_frac(value: object) -> str:
+    return f"{float(value) * 100:+.1f} %" if isinstance(value, (int, float)) else "-"
+
+
+def _revision_cell(value: float | None) -> str:
+    return "-" if value is None else f"{value * 100:+.1f} %"
 
 
 def _score_note(settings: Mapping[str, object]) -> str:
@@ -227,10 +379,10 @@ def render_screen_report(report: ScreenReport) -> str:
         lines.append("")
         lines.append(
             "| # | Ticker | Tema | Score | Fund | Valor | Calidad | Crec | Proy | Upside | "
-            "Cobertura | Datos | RS % | Earnings | ADV MUSD | Precio | Entrada sugerida | ATR % | Stop % | Peso max % | Corr. cartera |"
+            "Cobertura | Datos | RS % | Earnings | ADV MUSD | Precio | Entrada sugerida | ATR % | Stop % | Peso max % | Corr. cartera | Rev. EPS 60d |"
         )
         lines.append(
-            "|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|---:|---:|---:|---:|---:|---:|---:|"
+            "|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|"
         )
         for index, candidate in enumerate(report.candidates, start=1):
             lines.append(
@@ -242,7 +394,8 @@ def render_screen_report(report: ScreenReport) -> str:
                 f"{candidate.data_quality} | {candidate.rs_percentile:.1f} | "
                 f"{_earnings_cell(report, candidate.ticker)} | "
                 f"{_num(candidate.adv_usd / 1e6, 1)} | {_num(candidate.close)} | {_entry_cell(report, candidate)} | "
-                f"{_num(candidate.atr_pct, 1)} | {_sizing_cells(report, candidate.atr_pct)} | {_num(candidate.correlation)} |"
+                f"{_num(candidate.atr_pct, 1)} | {_sizing_cells(report, candidate.atr_pct)} | {_num(candidate.correlation)} | "
+                f"{_revision_cell(report.revisions.get(candidate.ticker))} |"
             )
         lines.append("")
         lines.append(_score_note(report.settings))
@@ -260,7 +413,9 @@ def render_screen_report(report: ScreenReport) -> str:
         lines.append("Sin candidatos que cumplan el tecnico, los fundamentales y los filtros.")
         lines.append("")
 
+    lines.extend(_factor_lines(report))
     lines.extend(_tracking_lines(report))
+    lines.extend(_intel_lines(report))
     lines.append("## Tesis de compra")
     lines.append("")
     lines.append(
@@ -293,6 +448,7 @@ def render_screen_report(report: ScreenReport) -> str:
         ("Fuera por ya estar en cartera", report.held_out),
         ("Fuera por tope de tema", report.theme_capped),
         ("Sin velas suficientes", report.missing),
+        ("Fuera por alerta de la SEC (documento critico/alto o advertencia de continuidad)", report.sec_out),
     ):
         if values:
             any_exclusion = True
@@ -380,8 +536,24 @@ class ScreenReport:
         sma50: Mapping[str, float] | None = None,
         tracking: Sequence[HorizonSummary] | None = None,
         tracked_days: int = 0,
+        tracking_by_rank: Sequence[GroupSummary] = (),
+        tracking_by_revision: Sequence[GroupSummary] = (),
+        tracking_vs_control: Sequence[GroupSummary] = (),
+        sec_out: Sequence[str] = (),
+        intel: Mapping[str, Mapping[str, object]] | None = None,
+        revisions: Mapping[str, float | None] | None = None,
+        factor_views: Mapping[str, Any] | None = None,
+        factor_summary: Mapping[str, Any] | None = None,
     ) -> None:
+        self.factor_views = dict(factor_views or {})
+        self.factor_summary = dict(factor_summary or {})
         self.tracking = tuple(tracking or ())
+        self.tracking_by_rank = tuple(tracking_by_rank)
+        self.tracking_by_revision = tuple(tracking_by_revision)
+        self.tracking_vs_control = tuple(tracking_vs_control)
+        self.sec_out = tuple(sec_out)
+        self.intel = dict(intel or {})
+        self.revisions = dict(revisions or {})
         self.tracked_days = tracked_days
         self.sma50 = dict(sma50) if sma50 is not None else {}
         self.sizing = dict(sizing) if sizing is not None else None

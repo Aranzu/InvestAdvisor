@@ -240,7 +240,18 @@ def build_positions_workbook(
 
 @pytest.fixture(autouse=True)
 def _aislar_estado_del_usuario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Los tests no escriben los ledgers reales de ``state/`` (stops y estado v11)."""
+    """Los tests no escriben los ledgers reales de ``state/`` (stops y estado v11) ni informes en ``output/``."""
     import swing.cli as cli
+    import swing.services.paths as paths
 
     monkeypatch.setattr(cli, "_ledger_path", lambda name="ledger.json": tmp_path / "state" / name)
+    monkeypatch.setattr(cli, "_output_dir", lambda: tmp_path / "output")
+    monkeypatch.setattr(paths, "output_dir", lambda: tmp_path / "output")
+    # SEC y titulares: sin red y con una cache vacia del test (no la de cache/ del proyecto).
+    from swing.adapters.news import NewsProvider
+    from swing.adapters.sec_edgar import SecEdgarProvider
+
+    monkeypatch.setattr(
+        cli, "sec_provider_from_project", lambda *_a, **_k: SecEdgarProvider(tmp_path / "sec", offline=True)
+    )
+    monkeypatch.setattr(cli, "news_provider_from_project", lambda *_a, **_k: NewsProvider(tmp_path / "news", offline=True))
