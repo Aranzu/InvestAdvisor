@@ -85,3 +85,25 @@ def test_warn_jumps_avisa_de_acciones_pero_ignora_indices(capsys) -> None:
     out = capsys.readouterr().out
     assert "AAA" in out
     assert "^VIX" not in out
+
+
+def test_warn_jumps_confirma_contra_splits_publicados(tmp_path, capsys) -> None:
+    from swing.adapters.dividends import SplitsCache, confirmed_split
+    from swing.services.market_data import warn_jumps
+
+    day = TODAY - dt.timedelta(days=1)
+
+    def caida(ticker: str) -> PriceSeries:
+        return PriceSeries(
+            ticker,
+            (Bar(day, 100.0, 101.0, 99.0, 100.0, 1_000.0), Bar(TODAY, 50.0, 51.0, 49.0, 50.0, 1_000.0)),
+        )
+
+    published = {"SPLT": [(TODAY, 2.0)], "CRSH": [(TODAY - dt.timedelta(days=400), 2.0)]}
+    splits = SplitsCache(tmp_path, fetcher=lambda symbol: published.get(symbol, []))
+    assert confirmed_split(TODAY, [(TODAY + dt.timedelta(days=2), 2.0)])
+    assert not confirmed_split(TODAY, [(TODAY + dt.timedelta(days=30), 2.0)])
+    avisados = warn_jumps({"SPLT": caida("SPLT"), "CRSH": caida("CRSH")}, splits)
+    assert avisados == ["SPLT"]
+    out = capsys.readouterr().out
+    assert "movimientos reales" in out and "CRSH" in out

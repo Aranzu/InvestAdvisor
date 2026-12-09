@@ -262,3 +262,19 @@ def test_compras_del_nucleo_no_son_desvio_y_el_bolsillo_libre_las_absorbe() -> N
     assert not any("CSPX" in line for line in lines)
     assert "bolsillo libre" in lines[0] and "DESVIO" not in lines[0]
     assert "DESVIO" in lines[1]
+
+
+def test_alarma_vencida_pide_veredicto_escrito() -> None:
+    full = NOTES.replace("**Argumento:** tesis intacta.", "**Argumento:** tesis intacta (8-K, PRIMARIA).")
+    full += "\n### BBB\n**Recomendacion:** MANTENER\n**Argumento:** 10-Q PRIMARIA.\n**Catalizadores:** marzo.\n"
+    full = full.replace(
+        "**Recomendacion:** VENDER (REGLA R10)",
+        "**Recomendacion:** VENDER (REGLA R10)\n**Argumento:** 8-K PRIMARIA.\n**Catalizadores:** ninguno.",
+    )
+    # BBB con la alarma vencida necesita ademas un veredicto de tesis escrito
+    notes = parse_notes(full, ["AAA", "BBB", "CCC"])
+    assert notes.has_verdict("CCC") and not notes.has_verdict("BBB")
+    gaps = coverage_gaps(notes, ["AAA", "BBB", "CCC"], overdue=["BBB"])
+    assert len(gaps) == 1 and gaps[0].startswith("BBB")
+    con_veredicto = full.replace("**Argumento:** 10-Q PRIMARIA.", "**Argumento:** 10-Q PRIMARIA; veredicto: tesis intacta.")
+    assert coverage_gaps(parse_notes(con_veredicto, ["AAA", "BBB", "CCC"]), ["AAA", "BBB", "CCC"], overdue=["BBB"]) == []

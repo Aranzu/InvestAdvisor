@@ -12,6 +12,7 @@ import typer
 
 from swing.adapters.cache import CacheError
 from swing.adapters.data_yahoo import MARKET_TZ, DataUnavailable, YahooDataProvider
+from swing.adapters.dividends import SplitsCache, confirmed_split
 from swing.adapters.parallel import parallel_map
 from swing.core.analysis import Quote
 from swing.core.calendar import SessionCalendar
@@ -67,21 +68,36 @@ def collect_series(
     return series, missing
 
 
-def warn_jumps(series: dict[str, PriceSeries]) -> None:
-    """Avisa de saltos no ajustados (posibles splits) sin reescalar en vivo (D6).
+def warn_jumps(series: dict[str, PriceSeries], splits: SplitsCache | None = None) -> list[str]:
+    """Avisa de saltos no ajustados (splits sin reexpresar) sin reescalar en vivo (D6). Devuelve los tickers avisados.
 
-    En vivo el motor **no puede decidir solo** si un salto grande es un split o una
-    caida real, asi que no reescala en silencio: lo declara para que el usuario revise.
-    Los indices (``^VIX``, ``^TNX``, ``^DXY``) quedan fuera: no pueden partirse, y un
-    VIX que sube mas de 30 % en un dia es una subida real, no un split.
+    En vivo el motor no reescala en silencio. Con ``splits`` (los splits que publica Yahoo) cada salto se confirma: si
+    no hay un split publicado cerca de la fecha, fue un movimiento real del precio (p. ej. CNC -40 % en julio de 2025)
+    y no se avisa como error de datos. Sin esa lista (o sin red) se avisan todos, como antes. Los indices (``^VIX``,
+    ``^TNX``) quedan fuera: no pueden partirse.
     """
-    jumped = sorted(name for name, bars in series.items() if not name.startswith("^") and find_unadjusted_jumps(bars))
+    suspects = {
+        name: jumps for name, bars in series.items() if not name.startswith("^") and (jumps := find_unadjusted_jumps(bars))
+    }
+    jumped: list[str] = []
+    real: list[str] = []
+    for name, jumps in sorted(suspects.items()):
+        published = splits.get(name) if splits is not None else None
+        if published is None:
+            jumped.append(name)
+        elif any(confirmed_split(day, published) for day, _ in jumps):
+            jumped.append(name)
+        else:
+            real.append(name)
     if jumped:
         typer.secho(
-            f"  aviso: salto no ajustado (posible split) en {', '.join(jumped)}; "
+            f"  aviso: salto no ajustado (split publicado sin reexpresar en la cache) en {', '.join(jumped)}; "
             "en vivo no se reescala, revisar antes de operar (DATA_GAP)",
             fg=typer.colors.YELLOW,
         )
+    if real:
+        typer.echo(f"  saltos grandes sin split publicado (movimientos reales, no error de datos): {', '.join(real)}")
+    return jumped
 
 
 def live_fx(provider: YahooDataProvider, today: dt.date) -> float | None:

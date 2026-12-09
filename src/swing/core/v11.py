@@ -401,6 +401,7 @@ def evaluate(
         "cash_pct": cash_pct,
         "core_target_pct": cfg.core_target_pct,
         "defensive_target_pct": cfg.defensive_target_pct,
+        "satellite_max_pct": cfg.satellite_max_pct,
     }
 
     blocks: list[str] = []
@@ -417,6 +418,13 @@ def evaluate(
     )
     if regime_note and cfg.regime_mode == "block":
         general.append(regime_note)
+    satellite_pct = factor_pct + other_pct
+    satellite_full = cfg.satellite_max_pct is not None and satellite_pct >= cfg.satellite_max_pct
+    if satellite_full:
+        blocks.append(
+            f"satelite {satellite_pct:.1f}% >= tope {cfg.satellite_max_pct:g}% (sin compras de acciones; el aporte va al "
+            "nucleo y al defensivo; las posiciones se mantienen hasta su stop o tesis rota)"
+        )
     if count > cfg.max_positions:
         blocks.append(f"posiciones {count} > {cfg.max_positions}")
     if factor_pct > cap:
@@ -448,6 +456,7 @@ def evaluate(
         general_blocks=contribution_blocks,
         positions=count,
         allocation=allocation,
+        satellite_full=satellite_full,
     )
 
     summary = {
@@ -498,6 +507,7 @@ def contribution_plan(
     general_blocks: Sequence[str],
     positions: int,
     allocation: Mapping[str, Any] | None = None,
+    satellite_full: bool = False,
 ) -> dict[str, Any]:
     """R12: a donde va el aporte mensual. Diversifica con dinero nuevo, sin vender nada.
 
@@ -522,6 +532,15 @@ def contribution_plan(
             "cash_share_pct": 100.0,
             "candidates": [],
             "reason": "compras bloqueadas (" + "; ".join(general_blocks) + "): todo el aporte a caja",
+        }
+    if satellite_full:
+        # Nucleo y defensivo ya en su objetivo y el satelite en su tope: el aporte va al nucleo (el que lleva el retorno).
+        cash_share = cfg.contribution_cash_share_pct if below_target else 0.0
+        return {
+            "cash_share_pct": cash_share,
+            "candidates": [],
+            "buckets": [{"bucket": "nucleo", "gap_pct": 0.0}],
+            "reason": "satelite en su tope: el aporte va al nucleo (sin compras de acciones)",
         }
     cash_share = cfg.contribution_cash_share_pct if below_target else 0.0
     factor_set = set(factor_tickers)

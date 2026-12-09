@@ -13,6 +13,7 @@ import json
 import math
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pandas as pd
 
@@ -34,6 +35,9 @@ from swing.core.seleccion_backtest import (
     render,
     truncate,
 )
+
+if TYPE_CHECKING:
+    from swing.services.universo_historico import HistoricalUniverse
 
 Progress = Callable[[str], None]
 
@@ -119,8 +123,12 @@ def run(
     start: dt.date,
     top: int,
     progress: Progress = print,
+    history: HistoricalUniverse | None = None,
 ) -> str:
-    universe = _universe(cache_root)
+    """Backtest mensual de la seleccion. Con ``history`` cada mes solo compiten los miembros del indice de ese mes."""
+    universe = (
+        [(t, history.sectors.get(t, "")) for t in history.tickers] if history is not None else _universe(cache_root)
+    )
     if not universe:
         return "# Backtest de la seleccion\n\nSin universo en cache/universe/sp500.json: corre `swing screen` primero.\n"
     bars = BarsCache(cache_root / "bars")
@@ -162,6 +170,8 @@ def run(
         forward: dict[str, float] = {}
         funds: dict[str, Fundamentals] = {}
         for ticker, frame in frames.items():
+            if history is not None and not history.is_member(ticker, day):
+                continue
             index = dates_of[ticker]
             i = int(index.searchsorted(stamp, side="right")) - 1
             if i < 260 or (stamp - index[i]).days > 7:
@@ -243,6 +253,7 @@ def run(
         universe=len(frames),
         with_fundamentals=sum(with_funds) / len(with_funds) if with_funds else 0.0,
         notes=notes,
+        universe_note=history.note() if history is not None else "",
     )
 
 

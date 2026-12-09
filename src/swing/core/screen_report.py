@@ -119,7 +119,9 @@ def _portfolio_context_lines(report: ScreenReport) -> list[str]:
     if isinstance(alloc, Mapping):
         lines.append(
             f"- Asignacion: nucleo {_pct_points(alloc.get('core_pct'))} (objetivo {_pct_points(alloc.get('core_target_pct'), 0)}), "
-            f"satelite {_pct_points(alloc.get('satellite_pct'))}, defensivo {_pct_points(alloc.get('defensive_pct'))} "
+            f"satelite {_pct_points(alloc.get('satellite_pct'))}"
+            + (f" (tope {_pct_points(alloc.get('satellite_max_pct'), 0)})" if alloc.get("satellite_max_pct") is not None else "")
+            + f", defensivo {_pct_points(alloc.get('defensive_pct'))} "
             f"(objetivo {_pct_points(alloc.get('defensive_target_pct'), 0)}), caja {_pct_points(alloc.get('cash_pct'))}."
         )
     contribution = context.get("contribution_line")
@@ -298,6 +300,7 @@ def _factor_lines(report: ScreenReport) -> list[str]:
             continue
         lines.append(f"- **{candidate.ticker}:** {view.thesis}")
         lines += [f"  - Invalida: {item}." for item in view.invalidates]
+        lines += [f"  - **Dato incoherente:** {item}." for item in getattr(view, "warnings", [])]
     lines.append("")
     return lines
 

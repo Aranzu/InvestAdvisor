@@ -21,6 +21,7 @@ from swing.core.discovery import DiscoveredCandidate
 from swing.core.factores import (
     FACTORS,
     LABELS,
+    coherence_warnings,
     composite,
     fair_value_band,
     implied_growth,
@@ -51,6 +52,7 @@ class FactorView:
     growth_implied: float | None
     thesis: str = ""
     invalidates: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)  # datos SEC incoherentes (trimestres vs anual)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -60,6 +62,7 @@ class FactorView:
             "growth_implied": self.growth_implied,
             "thesis": self.thesis,
             "invalidates": self.invalidates,
+            "warnings": self.warnings,
         }
 
 
@@ -143,6 +146,7 @@ def rank(
     histories: dict[str, list[float]] = {}
     passes: dict[str, bool] = {}
     reasons: dict[str, int] = {}
+    ciks: dict[str, int] = {}
     for member in members:
         ticker = member.ticker
         cik = all_ciks.get(ticker) or all_ciks.get(ticker.replace("-", "."))
@@ -166,6 +170,7 @@ def rank(
                     history.append(float(past_base["ey"]))  # type: ignore[arg-type]
         f, base = snapshot(data, cik, today, view, history[-60:], financial=financial)
         factors[ticker], bases[ticker], histories[ticker] = f, base, history
+        ciks[ticker] = cik
         ok = risk_gates(base, view, prices.sma200(i), prices.adv_usd(i), cfg)
         passes[ticker] = ok
         if not ok:
@@ -209,6 +214,7 @@ def rank(
             else implied_growth(base.get("fcf"), base.get("enterprise_value")),
         )
         fview.thesis, fview.invalidates = draft_thesis(fview, cfg.weights, feature.close)
+        fview.warnings = coherence_warnings(data, ciks[ticker], today)
         views[ticker] = fview
         momentum = frame.returns(rs_lookback)
         candidates.append(
@@ -227,7 +233,7 @@ def rank(
                 growth=b.get("proyeccion"),
                 projections=b.get("tecnico"),
                 coverage=used / weight_total if weight_total else None,
-                data_quality="ok",
+                data_quality="dudosa" if fview.warnings else "ok",
             )
         )
     return FactorRanking(

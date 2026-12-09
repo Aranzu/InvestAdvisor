@@ -36,6 +36,8 @@ LOGIC_RULES = {
     "stress_other_shock_pct": 30.0,
     "core_target_pct": None,
     "defensive_target_pct": None,
+    "satellite_max_pct": None,
+    "cash_target_pct": 10.0,
     "regime_mode": "block",
     "factor_schedule": [
         V11FactorStep(since=dt.date(2026, 11, 16), max_pct=49.0),
@@ -453,7 +455,8 @@ def test_config_reformada_riesgo_coherente_y_sin_ventas_por_tope() -> None:
     assert shipped.max_weight_open_pct == 8.0 and shipped.max_weight_hold_pct == 10.0
     assert shipped.max_open_risk_pct is None and shipped.max_factor_risk_pct is None  # solo informan
     assert shipped.max_stress_loss_pct == 30.0
-    assert shipped.core_target_pct == 35.0 and shipped.defensive_target_pct == 20.0
+    assert shipped.core_target_pct == 60.0 and shipped.defensive_target_pct == 25.0
+    assert shipped.satellite_max_pct == 10.0
     assert shipped.overweight_orders is False
     assert shipped.regime_mode == "scale" and shipped.regime_entry_scale == 0.5
     # R1 x posiciones no supera el riesgo abierto que el presupuesto de estres tolera.
@@ -487,7 +490,7 @@ def test_estres_bloquea_compras_y_el_aporte_va_al_defensivo_y_al_nucleo() -> Non
     assert allocation["defensive_pct"] == 5.0 and allocation["core_pct"] == 0.0
     plan = summary["contribution"]
     assert [b["bucket"] for b in plan["buckets"]] == ["defensivo", "nucleo"]  # el defensivo primero
-    assert plan["buckets"][0]["gap_pct"] == pytest.approx(15.0)
+    assert plan["buckets"][0]["gap_pct"] == pytest.approx(20.0)
     assert "satelite no recibe" in plan["reason"]
 
 
@@ -581,9 +584,10 @@ def test_convergencia_con_aporte_regular_y_recortes() -> None:
     plan = v11.convergence_plan(shipped, allocation=allocation, stress_loss=39.4, equity_clp=39_752_707.0)
     assert plan is not None and plan["monthly_contribution_clp"] == 1_500_000
     only, trims = plan["only_contributions"], plan["with_trims"]
-    assert 30 <= only["targets"] <= 36 and 38 <= only["stress"] <= 46  # ~3 anos solo con aportes
-    assert trims["targets"] < only["targets"] and trims["stress"] < only["stress"]  # los recortes la acortan
-    assert 12 <= trims["stress"] <= 22
+    # Nucleo 60 + defensivo 25: solo con aportes (sin vender) el satelite no baja lo bastante en 10 anos.
+    assert only["targets"] is None and 95 <= only["stress"] <= 115
+    assert 30 <= trims["targets"] <= 42 and 15 <= trims["stress"] <= 26  # los recortes oportunistas la acortan
+    assert "mas de 10 anos" in v11.convergence_line(plan)
     assert "Convergencia" in v11.convergence_line(plan)
     # Sin aporte configurado no hay estimacion.
     assert (
@@ -737,3 +741,26 @@ def test_escalera_hacia_un_peso_objetivo_aunque_no_exceda_el_maximo() -> None:
     assert other["trim_ladder"] == []  # sin peso objetivo ni sobrepeso no hay escalera
     low = _run(shipped, [_pos("AMD", 100.0, 100.0, weight=7.5)])["positions"][0]
     assert low["trim_ladder"] == []  # ya bajo el objetivo
+
+
+def test_satelite_sobre_su_tope_bloquea_compras_de_acciones_sin_vender() -> None:
+    shipped = load_v11()
+    assert shipped is not None
+    rows = [
+        _pos("AAA", 100.0, 100.0, weight=8.0),
+        _pos("CCC", 100.0, 100.0, weight=6.0),
+        _pos("CSPX.UK", 100.0, 100.0, weight=60.0),
+        _pos("IB01.UK", 100.0, 100.0, weight=25.0),
+    ]
+    out = v11.evaluate(rows, cfg=shipped, today=TODAY, ledger={}, factor_tickers=(), cash_pct=1.0, drawdown_pct=None)
+    summary = out["summary"]
+    assert summary["allocation"]["satellite_pct"] == pytest.approx(14.0)
+    assert any(block.startswith("satelite 14.0% >= tope 10%") for block in summary["buy_blocks"])
+    assert not any(order for row in out["positions"] for order in [row.get("status") == "STOP"] if order)  # nada se vende
+    plan = summary["contribution"]
+    assert plan["candidates"] == [] and [b["bucket"] for b in plan["buckets"]] == ["nucleo"]
+    assert "satelite en su tope" in plan["reason"]
+    # bajo el tope no hay bloqueo
+    small = v11.evaluate(rows[:1] + rows[2:], cfg=shipped, today=TODAY, ledger={}, factor_tickers=(), cash_pct=7.0,
+                         drawdown_pct=None)
+    assert not any(block.startswith("satelite") for block in small["summary"]["buy_blocks"])

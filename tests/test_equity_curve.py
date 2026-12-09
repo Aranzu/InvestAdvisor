@@ -102,3 +102,25 @@ def test_sin_aportes_no_hay_curva() -> None:
         )
         is None
     )
+
+
+def test_rentabilidad_relativa_contra_spy_en_clp() -> None:
+    import datetime as dt
+
+    import pytest
+
+    from swing.core.equity_curve import benchmark_clp, relative_performance
+
+    d = [dt.date(2026, 1, 1) + dt.timedelta(days=i) for i in range(5)]
+    units = [(d[0], 100.0), (d[1], 101.0), (d[2], 102.0), (d[3], 104.0), (d[4], 110.0)]
+    # SPY sube 5 % en USD y el dolar sube de 900 a 990 (+10 %) => +15,5 % en CLP
+    bench = benchmark_clp([(d[0], 100.0), (d[4], 105.0)], {d[0]: 900.0, d[4]: 990.0}, 900.0)
+    desde_inicio = relative_performance(units, bench, d[0], "inicio")
+    assert desde_inicio is not None
+    assert desde_inicio["portfolio_pct"] == pytest.approx(10.0)
+    assert desde_inicio["benchmark_pct"] == pytest.approx(15.5)
+    assert desde_inicio["excess_pct"] == pytest.approx(-5.5)
+    # desde d[2]: parte del cierre anterior (d[1])
+    tramo = relative_performance(units, bench, d[2], "v11")
+    assert tramo is not None and tramo["since"] == d[1].isoformat()
+    assert tramo["portfolio_pct"] == pytest.approx((110.0 / 101.0 - 1.0) * 100.0)

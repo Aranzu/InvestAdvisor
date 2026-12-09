@@ -104,6 +104,7 @@ class XbrlData:
     annual: dict[int, dict[str, dict[int, Fact]]] = field(default_factory=dict)
     quarterly: dict[int, dict[str, list[Fact]]] = field(default_factory=dict)
     shares: dict[int, list[tuple[dt.date, float]]] = field(default_factory=dict)
+    derived: set[tuple[int, str, dt.date]] = field(default_factory=set)  # cuartos trimestres = anual - 3 trimestres
 
 
 _SCALES = (1e3, 1e6)
@@ -116,12 +117,13 @@ def fix_scale(data: XbrlData) -> int:
     """Corrige valores anuales que el emisor etiqueto en miles o millones (errores reales de la SEC: Con Edison informo
     su utilidad de 2024 como 1.820.000 USD y Medtronic la suya en millones). Devuelve cuantos corrigio.
 
+    0. Trimestres: cada uno contra la mediana de los trimestres vecinos (+-400 dias) del mismo concepto.
     1. Conceptos con trimestres: el anual se compara con sus tres trimestres (x 4/3); si difiere en ~1.000 o ~1.000.000
        veces, se reescala.
     2. El resto: contra los ingresos del mismo ejercicio; una fraccion implausible que con 1.000 o 1.000.000 vuelve a un
        rango normal se reescala.
     """
-    fixed = 0
+    fixed = _fix_quarterly_scale(data)
     for cik, concepts in data.annual.items():
         quarters = data.quarterly.get(cik, {})
         checked: set[tuple[str, int]] = set()
@@ -159,6 +161,30 @@ def fix_scale(data: XbrlData) -> int:
     return fixed
 
 
+def _fix_quarterly_scale(data: XbrlData) -> int:
+    """Trimestre informado en miles o millones: ~1.000 o ~1.000.000 veces menor que sus vecinos (al menos 3)."""
+    fixed = 0
+    for concepts in data.quarterly.values():
+        for name, facts in concepts.items():
+            for i, fact in enumerate(facts):
+                if fact.value == 0.0:
+                    continue
+                near = sorted(
+                    abs(f.value) for j, f in enumerate(facts) if j != i and f.value != 0.0 and abs((f.end - fact.end).days) <= 400
+                )
+                if len(near) < 3:
+                    continue
+                median = near[len(near) // 2]
+                ratio = median / abs(fact.value)
+                for scale in _SCALES:
+                    if scale / 3.0 <= ratio <= scale * 3.0:
+                        facts[i] = Fact(fact.end, fact.value * scale)
+                        fixed += 1
+                        break
+            concepts[name] = facts
+    return fixed
+
+
 def derive_fourth_quarters(data: XbrlData) -> None:
     """Completa el trimestre que el 10-K no informa aparte: anual menos los tres trimestres de ese ejercicio."""
     for cik, concepts in data.quarterly.items():
@@ -173,6 +199,7 @@ def derive_fourth_quarters(data: XbrlData) -> None:
                 inside = [f for f in facts if 20 < (fact.end - f.end).days < 300]
                 if len(inside) == 3:
                     added.append(Fact(fact.end, fact.value - sum(f.value for f in inside)))
+                    data.derived.add((cik, concept, fact.end))
             if added:
                 concepts[concept] = sorted([*facts, *added], key=lambda f: f.end)
 
@@ -191,6 +218,53 @@ def ttm(data: XbrlData, cik: int, concept: str, on: dt.date) -> float | None:
             return sum(f.value for f in last4)
     annual = annual_fact(data, cik, concept, on)
     return None if annual is None else annual.value
+
+
+#: Desajuste minimo (USD) para avisar: bajo eso son redondeos de empresas chicas.
+_MATERIAL_USD = 1e7
+_COHERENCE_LABELS = {"revenue": "ingresos", "net_income": "utilidad neta", "operating_income": "utilidad operativa"}
+
+
+def coherence_warnings(data: XbrlData, cik: int, on: dt.date, *, tolerance: float = 0.25) -> list[str]:
+    """Ejercicios cuyo anual no cuadra con la suma de sus cuatro trimestres (reexpresiones, segmentos dados de baja).
+
+    Pasa, p. ej., cuando la empresa reexpresa los trimestres y el 10-K antiguo queda con otra base: el TTM y el anual
+    miden cosas distintas y los factores que los mezclan no son confiables. Solo avisa; no cambia el calculo.
+    """
+    out: list[str] = []
+    quarters = data.quarterly.get(cik, {})
+    for concept, label in _COHERENCE_LABELS.items():
+        annual = annual_fact(data, cik, concept, on)
+        if annual is None or annual.value == 0.0:
+            continue
+        facts = [f for f in quarters.get(concept, []) if -20 <= (annual.end - f.end).days < 300]
+        if len(facts) != 4:
+            continue
+        last = facts[-1]
+        if (cik, concept, last.end) in data.derived:
+            # El cuarto trimestre se dedujo del anual: siempre cuadra. Si el anual tiene otra base que los trimestres
+            # (reexpresados), el desajuste queda entero en ese trimestre y lo vuelve atipico.
+            others = [abs(f.value) for f in facts[:-1]]
+            typical = sum(others) / 3.0
+            if concept == "revenue":
+                odd = typical > 0.0 and not 0.5 <= last.value / typical <= 2.0
+            else:
+                odd = max(others) > 0.0 and abs(last.value) > 4.0 * max(others)
+            if odd and abs(last.value - typical * (1.0 if last.value >= 0.0 else -1.0)) >= _MATERIAL_USD:
+                out.append(
+                    f"{label}: el 4o trimestre de {annual.end.year} deducido del anual da {last.value / 1e6:,.0f} M contra "
+                    f"~{typical / 1e6:,.0f} M de los otros tres (anual y trimestres con distinta base o un cargo "
+                    "extraordinario; verificar en el 10-K)"
+                )
+            continue
+        total = sum(f.value for f in facts)
+        gap = abs(total - annual.value) / abs(annual.value)
+        if gap > tolerance and abs(total - annual.value) >= _MATERIAL_USD:
+            out.append(
+                f"{label}: los 4 trimestres del ejercicio {annual.end.year} suman {total / 1e6:,.0f} M y el anual dice "
+                f"{annual.value / 1e6:,.0f} M (reexpresion o datos incoherentes de la SEC; verificar en el 10-K)"
+            )
+    return out
 
 
 def annual_fact(data: XbrlData, cik: int, concept: str, on: dt.date) -> Fact | None:

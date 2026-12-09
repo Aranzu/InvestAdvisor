@@ -303,6 +303,7 @@ def render(
     universe: int,
     with_fundamentals: float,
     notes: Sequence[str] = (),
+    universe_note: str = "",
 ) -> str:
     def pct(x: float) -> str:
         return "-" if math.isnan(x) else f"{x * 100:+.1f} %"
@@ -311,7 +312,7 @@ def render(
         "# Backtest de la seleccion (screen) con estados financieros de la SEC",
         "",
         f"Periodo {start} a {end}; rebalanceo mensual (ultimo cierre de cada mes, se mantiene un mes); top {top} por score; "
-        f"universo {universe} tickers del S&P 500 actual; en promedio {with_fundamentals:.0f} con fundamentales XBRL por mes.",
+        f"universo {universe} tickers ({'miembros de cada mes' if universe_note else 'S&P 500 actual'}); en promedio {with_fundamentals:.0f} con fundamentales XBRL por mes.",
         "",
         "| Grupo | Meses | Nombres medios | CAGR | Volatilidad | Sharpe | Caida maxima | Exceso mensual vs SPY | IC 95 % | Meses que le gana al SPY |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---|---:|",
@@ -332,7 +333,9 @@ def render(
         "",
         "**Limites (no corregidos):**",
         "",
-        "- Sesgo de supervivencia: solo las empresas del S&P 500 de hoy; las que quebraron o salieron del indice no estan.",
+        f"- {universe_note}"
+        if universe_note
+        else "- Sesgo de supervivencia: solo las empresas del S&P 500 de hoy; las que quebraron o salieron del indice no estan.",
         "- Reexpresiones: la SEC entrega el valor del ultimo documento presentado; una correccion posterior se ve antes de tiempo.",
         "- Disponibilidad aproximada: un ejercicio se usa 90 dias despues de su cierre (el plazo legal del 10-K va de 60 a 90).",
         "- Sin consenso de analistas historico: el bloque de proyecciones es neutro y el P/E a futuro es el historico.",

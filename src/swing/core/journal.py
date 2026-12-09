@@ -53,11 +53,13 @@ def outcomes(
     *,
     min_sessions: int = 5,
     adjusted: Mapping[tuple[str, str], float] | None = None,
+    benchmark: Mapping[dt.date, float] | None = None,
 ) -> list[dict[str, Any]]:
     """Resultado aproximado de cada foto con al menos ``min_sessions`` sesiones de antiguedad.
 
     ``adjusted`` = cierre ajustado por splits de cada ``(ticker, fecha)``: si difiere mucho del precio guardado en la
     foto (un split posterior), se usa el ajustado y el stop de entonces se reescala en la misma proporcion.
+    ``benchmark`` = cierres del SPY por fecha: agrega su retorno en el mismo tramo (``spy_pct``).
     """
     calendar = SessionCalendar.us()
     out: list[dict[str, Any]] = []
@@ -80,15 +82,68 @@ def outcomes(
             if isinstance(stop, (int, float)):
                 stop = float(stop) * reference / float(then)
             then = reference
+        spy_then, spy_now = _close_on(benchmark, day), _close_on(benchmark, today)
         out.append(
             {
                 "date": day.isoformat(),
                 "ticker": ticker,
                 "sessions": sessions,
                 "ret_pct": (now / float(then) - 1.0) * 100.0,
+                "spy_pct": (spy_now / spy_then - 1.0) * 100.0 if spy_then and spy_now else None,
                 "below_stop": isinstance(stop, (int, float)) and now <= float(stop),
                 "order": entry.get("order"),
                 "status": entry.get("status"),
             }
         )
     return out
+
+
+def _close_on(closes: Mapping[dt.date, float] | None, day: dt.date) -> float | None:
+    """Ultimo cierre en ``day`` o antes (hasta 7 dias atras)."""
+    if not closes:
+        return None
+    for back in range(8):
+        value = closes.get(day - dt.timedelta(days=back))
+        if value:
+            return value
+    return None
+
+
+def summary_lines(items: Sequence[Mapping[str, Any]], *, max_tickers: int = 15) -> list[str]:
+    """Diario agrupado: un total, uno por tipo de recomendacion (con orden / sin orden) y uno por ticker vs SPY.
+
+    Las fotos de un mismo ticker se solapan (no son independientes): el promedio describe, no prueba nada.
+    """
+    if not items:
+        return []
+
+    def describe(group: Sequence[Mapping[str, Any]]) -> str:
+        rets = [float(i["ret_pct"]) for i in group]
+        excess = [float(i["ret_pct"]) - float(i["spy_pct"]) for i in group if i.get("spy_pct") is not None]
+        below = sum(1 for i in group if i.get("below_stop"))
+        text = f"{len(group)} fotos, retorno medio {sum(rets) / len(rets):+.1f} %"
+        if excess:
+            beat = sum(1 for e in excess if e > 0.0) / len(excess) * 100.0
+            text += f", vs SPY {sum(excess) / len(excess):+.1f} pp (le gana en {beat:.0f} %)"
+        return text + (f", {below} bajo el stop de entonces" if below else "")
+
+    lines = [f"**Total:** {describe(items)}."]
+    with_order = [i for i in items if i.get("order")]
+    without = [i for i in items if not i.get("order")]
+    if with_order:
+        lines.append(f"**Con orden del motor:** {describe(with_order)}.")
+    if without and with_order:
+        lines.append(f"**Sin orden (mantener):** {describe(without)}.")
+    by_ticker: dict[str, list[Mapping[str, Any]]] = {}
+    for item in items:
+        by_ticker.setdefault(str(item["ticker"]), []).append(item)
+    ranked = sorted(by_ticker.items(), key=lambda kv: -len(kv[1]))[:max_tickers]
+    for ticker, group in sorted(ranked):
+        oldest = min(group, key=lambda i: str(i["date"]))
+        spy = f" (SPY {float(oldest['spy_pct']):+.1f} %)" if oldest.get("spy_pct") is not None else ""
+        lines.append(
+            f"{ticker}: {describe(group)}; desde la foto mas antigua ({oldest['date']}) "
+            f"{float(oldest['ret_pct']):+.1f} % en {oldest['sessions']} ses.{spy}."
+        )
+    lines.append("_Fotos solapadas de las mismas posiciones: describe lo ocurrido, no valida las reglas._")
+    return lines

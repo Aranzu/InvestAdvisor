@@ -40,7 +40,7 @@ SUMMARY_CHARS = 600
 
 #: Version del formato cacheado. Se sube cuando cambia la normalizacion de un
 #: campo, para que lo guardado con la regla vieja no se lea como vigente.
-CACHE_SCHEMA = 8
+CACHE_SCHEMA = 9  # 9: flujo operativo de los dos ultimos trimestres (cfo_last_q, cfo_prior_q)
 
 
 def yfinance_info(symbol: str) -> Mapping[str, object] | None:
@@ -269,8 +269,14 @@ def _merge_quarterly(ticker: object, merged: dict[str, object]) -> None:
         ("Net Income", "Net Income Common Stockholders", "Net Income Including Noncontrolling Interests"),
     )
     fcf = _chronological(cashflow, ("Free Cash Flow",))
+    ocf = _chronological(cashflow, ("Operating Cash Flow", "Cash Flow From Continuing Operating Activities"))
+    # Solo el signo importa (FCF negativo con caja operativa positiva = inversion, no perdida de caja); el signo no
+    # cambia si el emisor informa flujos acumulados.
+    if len(ocf) >= 1:
+        merged["_cfo_last_q"] = ocf[-1]
+    if len(ocf) >= 2:
+        merged["_cfo_prior_q"] = ocf[-2]
     if len(fcf) < 2:
-        ocf = _chronological(cashflow, ("Operating Cash Flow", "Cash Flow From Continuing Operating Activities"))
         capex = _chronological(cashflow, ("Capital Expenditure", "Capital Expenditures"))
         alternative = _sum_series(ocf, capex)
         if len(alternative) > len(fcf):
@@ -995,6 +1001,8 @@ def fundamentals_from_info(
         revenue_growth_estimate=_num(info, "_revenue_growth_next_year"),
         fcf_last_q=_num(info, "_fcf_last_q"),
         fcf_prior_q=_num(info, "_fcf_prior_q"),
+        cfo_last_q=_num(info, "_cfo_last_q"),
+        cfo_prior_q=_num(info, "_cfo_prior_q"),
         fcf_ttm=_num(info, "_fcf_ttm"),
         net_debt=_num(info, "_net_debt"),
         net_debt_change=_num(info, "_net_debt_change"),
@@ -1074,6 +1082,8 @@ def _payload(f: Fundamentals, history: Sequence[Mapping[str, object]] = ()) -> d
         "revenue_growth_estimate": f.revenue_growth_estimate,
         "fcf_last_q": f.fcf_last_q,
         "fcf_prior_q": f.fcf_prior_q,
+        "cfo_last_q": f.cfo_last_q,
+        "cfo_prior_q": f.cfo_prior_q,
         "fcf_ttm": f.fcf_ttm,
         "net_debt": f.net_debt,
         "net_debt_change": f.net_debt_change,
@@ -1182,6 +1192,8 @@ def _from_payload(data: Mapping[str, object]) -> Fundamentals:
         revenue_growth_estimate=num("revenue_growth_estimate"),
         fcf_last_q=num("fcf_last_q"),
         fcf_prior_q=num("fcf_prior_q"),
+        cfo_last_q=num("cfo_last_q"),
+        cfo_prior_q=num("cfo_prior_q"),
         fcf_ttm=num("fcf_ttm"),
         net_debt=num("net_debt"),
         net_debt_change=num("net_debt_change"),

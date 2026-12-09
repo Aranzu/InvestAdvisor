@@ -167,6 +167,7 @@ class Bars:
     sma50: np.ndarray | None = None
     low_10: np.ndarray | None = None
     low_20: np.ndarray | None = None
+    eligible: np.ndarray | None = None  # bool por rueda: miembro del indice ese dia (universo historico)
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,7 +304,8 @@ def simulate_trade(
 def signal_indices(bars: Bars, step: int, horizon: int, *, trend_filter: bool = True) -> list[int]:
     """Ruedas de senal: una cada ``step`` desde que hay historia, con ``horizon`` ruedas futuras completas.
 
-    Con ``trend_filter`` solo se entra con el cierre sobre su SMA200 (la regla tecnica de la seleccion). Se
+    Con ``trend_filter`` solo se entra con el cierre sobre su SMA200 (la regla tecnica de la seleccion); con
+    ``bars.eligible``, solo si el ticker era miembro del indice ese dia. Se
     excluyen ventanas con un salto diario sobre ``GLITCH_DAILY_MOVE`` (split sin ajustar o dato defectuoso).
     """
     n = len(bars.close)
@@ -318,6 +320,8 @@ def signal_indices(bars: Bars, step: int, horizon: int, *, trend_filter: bool = 
     out: list[int] = []
     for i0 in range(MIN_HISTORY, n - horizon - 2, step):
         if trend_filter and not close[i0] > bars.sma200[i0]:
+            continue
+        if bars.eligible is not None and not bars.eligible[i0]:
             continue
         lo, hi = i0, i0 + 1 + horizon + 1
         if cumulative[min(hi, n - 1)] - cumulative[lo] != 0:

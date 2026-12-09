@@ -269,3 +269,29 @@ def test_deuda_neta_de_base_chica_no_alerta() -> None:
     assert evaluate(spec, small, ThesisRules()).status == "INTACTA"
     big = {"net_debt": 6e9, "net_debt_change": 5e9, "market_cap": 50e9}
     assert evaluate(spec, big, ThesisRules()).status == "EN RIESGO"
+
+
+def test_tesis_fcf_negativo_por_inversion_y_bancos() -> None:
+    spec = ThesisSpec(ticker="X", motivo="m")
+    rules = ThesisRules()
+    capex = {"fcf_last_q": -1e9, "fcf_prior_q": -2e9, "cfo_last_q": 3e9, "cfo_prior_q": 2e9}
+    nota = evaluate(spec, capex, rules)
+    assert nota.status == "INTACTA" and "por inversion" in nota.reasons[0]
+    quema = evaluate(spec, {**capex, "cfo_last_q": -1e8}, rules)
+    assert quema.status == "EN RIESGO" and "caja operativa negativa" in quema.reasons[0]
+    banco = evaluate(spec, {"fcf_last_q": -1e9, "fcf_prior_q": -2e9, "industry": "Banks - Regional"}, rules)
+    assert banco.status == "INTACTA" and not banco.reasons
+
+
+def test_noticias_exigen_que_el_titular_nombre_a_la_empresa() -> None:
+    from swing.core.news import Headline, mentions, select
+
+    assert mentions("Nvidia shares fall on delayed 10-Q", "NVDA", "NVIDIA Corporation")
+    assert mentions("NVDA stock drops", "NVDA", "NVIDIA Corporation")
+    assert mentions("Micron beats estimates", "MU", "Micron Technology, Inc.")
+    assert not mentions("Stocks rally as Fed pauses", "NVDA", "NVIDIA Corporation")
+    assert not mentions("Mumbai market update", "MU", "Micron Technology, Inc.")
+    # una primera palabra generica no basta
+    assert not mentions("American stocks slip", "AMT", "American Tower Corporation")
+    items = [Headline("Stocks rally as Fed pauses", "X", None, ""), Headline("Micron raises guidance", "X", None, "")]
+    assert [h.title for h in select(items, limit=5, about=("MU", "Micron Technology, Inc."))] == ["Micron raises guidance"]

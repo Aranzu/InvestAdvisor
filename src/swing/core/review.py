@@ -30,7 +30,7 @@ from typing import Any
 
 from swing.core import intel as intel_view
 from swing.core.calendar import SessionCalendar
-from swing.core.stats import PositionStats, StatsReport, v11_panel_lines
+from swing.core.stats import PositionStats, StatsReport, performance_lines, v11_panel_lines
 from swing.core.v11 import (
     STATUS_ALARM,
     STATUS_OK,
@@ -135,6 +135,10 @@ def _norm(text: str) -> str:
     return plain.strip().lower()
 
 
+#: Palabras que cuentan como veredicto de tesis escrito (alarma de -20 % y posiciones estancadas).
+_VERDICT_WORDS = ("tesis intacta", "tesis rota", "tesis debilitada", "tesis en riesgo", "veredicto")
+
+
 @dataclass(slots=True)
 class Notes:
     """Analisis del validador repartido por seccion."""
@@ -143,6 +147,11 @@ class Notes:
     sections: dict[str, str] = field(default_factory=dict)
     tickers: dict[str, str] = field(default_factory=dict)
     extra: list[tuple[str, str]] = field(default_factory=list)
+
+    def has_verdict(self, ticker: str) -> bool:
+        """El bloque del ticker trae un veredicto de tesis (``tesis intacta``, ``tesis rota``, ``veredicto``...)."""
+        plain = _norm(self.tickers.get(ticker, ""))
+        return any(needle in plain for needle in _VERDICT_WORDS)
 
     def recommendation(self, ticker: str) -> str | None:
         """Primera linea ``Recomendacion: ...`` del bloque del ticker."""
@@ -208,11 +217,20 @@ REQUIRED_SECTIONS: tuple[tuple[str, str], ...] = (
 )
 
 
-def coverage_gaps(notes: Notes, held: Sequence[str]) -> list[str]:
+def overdue_alarms(report: StatsReport) -> list[str]:
+    """Tickers con la alarma de -20 % vencida (paso el plazo para escribir el veredicto de tesis)."""
+    data = report.compliance
+    v11 = data.get("v11") if isinstance(data, Mapping) else None
+    rows = v11.get("positions") if isinstance(v11, Mapping) else None
+    return [str(r.get("ticker")) for r in rows or [] if isinstance(r, Mapping) and r.get("alarm_overdue")]
+
+
+def coverage_gaps(notes: Notes, held: Sequence[str], overdue: Sequence[str] = ()) -> list[str]:
     """Lo que le falta al analisis del validador para cubrir la cartera completa.
 
     Cada posicion debe tener su ``### TICKER`` con ``Recomendacion``, ``Argumento``, ``Catalizadores`` y al
-    menos una cifra etiquetada ``PRIMARIA`` (documento primario abierto). Vacio = cobertura completa.
+    menos una cifra etiquetada ``PRIMARIA`` (documento primario abierto); las de ``overdue`` (alarma vencida), ademas
+    un veredicto de tesis escrito. Vacio = cobertura completa.
     """
     gaps = [f"falta la seccion '{title}'" for key, title in REQUIRED_SECTIONS if key not in notes.sections]
     for ticker in held:
@@ -231,6 +249,8 @@ def coverage_gaps(notes: Notes, held: Sequence[str]) -> list[str]:
             )
             if needle not in plain
         ]
+        if ticker in overdue and not notes.has_verdict(ticker):
+            missing.append("veredicto de tesis ('tesis intacta' o 'tesis rota' y por que; alarma de -20 % vencida)")
         if missing:
             gaps.append(f"{ticker}: falta {', '.join(missing)}")
     return gaps
@@ -306,14 +326,26 @@ def _tp(row: Mapping[str, Any]) -> str:
     return "; ".join(parts)
 
 
-def _engine_facts(row: Mapping[str, Any], earnings: str) -> str:
+def _overdue_text(row: Mapping[str, Any], verdicts: Collection[str]) -> str:
+    """Estado del plazo de la alarma: vacio si no vencio; reconoce el veredicto escrito en el analisis."""
+    if not row.get("alarm_overdue"):
+        return ""
+    if str(row.get("ticker")) in verdicts:
+        return "vencida; veredicto escrito en el analisis"
+    return "VENCIDA: falta el veredicto de tesis"
+
+
+def _overdue_note(row: Mapping[str, Any], verdicts: Collection[str]) -> str:
+    text = _overdue_text(row, verdicts)
+    return f" ({text})" if text else ""
+
+
+def _engine_facts(row: Mapping[str, Any], earnings: str, verdicts: Collection[str] = ()) -> str:
     flags = [str(flag) for flag in row.get("flags") or []]
     status = ", ".join(flags) if flags else STATUS_OK
     alarm = ""
     if row.get("alarm_sessions") is not None:
-        alarm = f"; alarma -20 % hace {row.get('alarm_sessions')} ses." + (
-            " (VENCIDA: falta veredicto)" if row.get("alarm_overdue") else ""
-        )
+        alarm = f"; alarma -20 % hace {row.get('alarm_sessions')} ses." + _overdue_note(row, verdicts)
     avg = f"; promedio a la baja {row.get('avg_down_lot')}" if row.get("avg_down_lot") else ""
     return (
         f"_Motor: estado {status}; peso {_pct(row.get('weight_equity_pct'))}, vs entrada "
@@ -467,6 +499,7 @@ def render_review(
     session = SessionCalendar.us().next_session(today if isinstance(today, dt.date) else dt.date.today())
     held = [str(row.get("ticker")) for row in v11_rows]
     notes = parse_notes(analyst_notes, held) if analyst_notes else Notes()
+    verdicts = {t for t in held if notes.has_verdict(t)}
     by_order = {order.ticker: order for order in orders}
     context = {row.ticker: row.context for row in report.rows}
     missing = "_Sin analisis del validador: pide `review` a Claude Code para noticias, argumentos y catalizadores._"
@@ -481,7 +514,7 @@ def render_review(
     if notes.preamble:
         lines += [notes.preamble, ""]
     if analyst_notes and (notes.sections or notes.tickers):
-        gaps = coverage_gaps(notes, held)
+        gaps = coverage_gaps(notes, held, overdue_alarms(report))
         if gaps:
             lines += [f"> **Cobertura incompleta del validador:** {'; '.join(gaps)}.", ""]
         else:
@@ -535,7 +568,7 @@ def render_review(
             lines += [f"- **REGLA {order.rule}:** {order.detail}. Reduce riesgo; no predice el precio.", ""]
         body = notes.tickers.get(ticker)
         lines += [body, ""] if body else ["_Sin argumento ni catalizadores del validador para este ticker._", ""]
-        lines += [_engine_facts(row, earnings), ""]
+        lines += [_engine_facts(row, earnings, verdicts), ""]
         auto = intel_view.ticker_facts(report.intel, ticker)
         if auto:
             lines += [auto, ""]
@@ -584,7 +617,9 @@ def render_review(
     ):
         steps.append(
             f"Asignacion: nucleo {_pct(alloc.get('core_pct'))} (objetivo {_pct(alloc.get('core_target_pct'), 0)}), "
-            f"satelite {_pct(alloc.get('satellite_pct'))}, defensivo {_pct(alloc.get('defensive_pct'))} "
+            f"satelite {_pct(alloc.get('satellite_pct'))}"
+            + (f" (tope {_pct(alloc.get('satellite_max_pct'), 0)})" if alloc.get("satellite_max_pct") is not None else "")
+            + f", defensivo {_pct(alloc.get('defensive_pct'))} "
             f"(objetivo {_pct(alloc.get('defensive_target_pct'), 0)}), caja {_pct(alloc.get('cash_pct'))}."
         )
     conv_plan = summary.get("convergence")
@@ -679,12 +714,15 @@ def render_review(
     # 5. Anexo
     lines += ["---", "", "## Anexo A. Panel v11", ""]
     lines += [line for line in v11_panel_lines(v11) if not line.startswith("## Panel v11")]
+    performance = performance_lines(report)
+    if performance:
+        lines += ["### Rentabilidad real vs SPY", "", *performance]
     lines += ["## Anexo B. Alertas", ""]
-    alerts = _alerts(report, summary, v11_rows)
+    alerts = _alerts(report, summary, v11_rows, verdicts)
     lines += [f"- {alert}" for alert in alerts] if alerts else ["Sin alertas."]
     lines.append("")
     if journal_lines:
-        lines += ["## Anexo C. Diario: resultado aproximado de recomendaciones previas", ""]
+        lines += ["## Anexo C. Diario: resultado aproximado de recomendaciones previas (vs SPY)", ""]
         lines += [f"- {entry}" for entry in journal_lines]
         lines.append("")
     if judgment_lines:
@@ -709,13 +747,18 @@ def _within(row: PositionStats, window: int) -> bool:
     return isinstance(sessions, (int, float)) and not isinstance(sessions, bool) and sessions <= window
 
 
-def _alerts(report: StatsReport, summary: Mapping[str, Any], v11_rows: Sequence[Mapping[str, Any]]) -> list[str]:
+def _alerts(
+    report: StatsReport,
+    summary: Mapping[str, Any],
+    v11_rows: Sequence[Mapping[str, Any]],
+    verdicts: Collection[str] = (),
+) -> list[str]:
     alerts: list[str] = []
     alarm_rows = [row for row in v11_rows if row.get("alarm_sessions") is not None]
     if alarm_rows:
         detail = ", ".join(
             f"{row.get('ticker')} ({row.get('alarm_sessions')} ses."
-            + (", VENCIDA: falta el veredicto de tesis" if row.get("alarm_overdue") else "")
+            + (f", {text}" if (text := _overdue_text(row, verdicts)) else "")
             + ")"
             for row in alarm_rows
         )

@@ -10,7 +10,7 @@ import itertools
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
@@ -19,6 +19,9 @@ from swing.adapters.cache import BarsCache
 from swing.core import exit_backtest as bt
 from swing.core.indicators import atr, highest, lowest, sma
 from swing.core.models import V11Config
+
+if TYPE_CHECKING:
+    from swing.services.universo_historico import HistoricalUniverse
 
 #: Variantes del informe principal (``sin_stop`` es el benchmark de mantener sin ninguna regla de salida).
 MAIN_VARIANTS = ("sin_stop", "solo_stop_inicial", "original_v11", "actual", "moderada", "amplia", "adoptada")
@@ -35,8 +38,13 @@ LABELS = {
 }
 
 
-def load_bars(cache_dir: Path, tickers: Sequence[str]) -> tuple[list[bt.Bars], list[str]]:
-    """Barras diarias de la cache como arreglos con ATR14, maximo de 20 ruedas y SMA200. Devuelve (series, faltantes)."""
+def load_bars(
+    cache_dir: Path, tickers: Sequence[str], universe: HistoricalUniverse | None = None
+) -> tuple[list[bt.Bars], list[str]]:
+    """Barras diarias de la cache como arreglos con ATR14, maximo de 20 ruedas y SMA200. Devuelve (series, faltantes).
+
+    Con ``universe`` cada serie trae ``eligible``: solo se generan entradas los dias en que era miembro del indice.
+    """
     cache = BarsCache(cache_dir)
     out: list[bt.Bars] = []
     missing: list[str] = []
@@ -66,6 +74,9 @@ def load_bars(cache_dir: Path, tickers: Sequence[str]) -> tuple[list[bt.Bars], l
                 sma50=sma(close, 50).to_numpy(float),
                 low_10=lowest(low, 10).to_numpy(float),
                 low_20=lowest(low, 20).to_numpy(float),
+                eligible=None
+                if universe is None or ticker == "SPY"
+                else universe.mask(pd.DatetimeIndex(frame["date"]), [ticker])[:, 0],
             )
         )
     return out, missing
@@ -343,6 +354,7 @@ def run_report(
     *,
     cache_dir: Path,
     tickers: Sequence[str],
+    universe: HistoricalUniverse | None = None,
     base: V11Config,
     horizons: Sequence[int] = (126,),
     step: int = 21,
@@ -351,7 +363,7 @@ def run_report(
     grid: bool = False,
 ) -> str:
     """Informe Markdown del backtest de salidas."""
-    series, missing = load_bars(cache_dir, [*tickers, "SPY"])
+    series, missing = load_bars(cache_dir, [*tickers, "SPY"], universe)
     stock_series = [b for b in series if b.ticker != "SPY"]
     variants: list[tuple[str, V11Config | None]] = [
         (name, None if name == "sin_stop" else bt.variant_config(base, name)) for name in MAIN_VARIANTS
@@ -361,7 +373,7 @@ def run_report(
         "# Backtest de las reglas de salida (estrategia v11)",
         "",
         f"Generado {dt.datetime.now():%Y-%m-%d %H:%M}. Datos diarios {dt.date.fromordinal(first)} a {dt.date.fromordinal(last)}; "
-        f"{len(stock_series)} tickers del S&P 500 (faltan o con poca historia: {len(missing)}).",
+        f"{len(stock_series)} tickers (faltan o con poca historia: {len(missing)}).",
         "",
         "## Que mide y que no",
         "",
@@ -372,8 +384,12 @@ def run_report(
         "siguiente a la senal; el stop se evalua al cierre y, si se rompe, se vende a la apertura siguiente (los gaps cuentan).",
         "- **Sin costos, comisiones ni impuestos.** Tras la salida el capital queda en caja sin rendir; por eso se muestra "
         "tambien el retorno por mes en mercado.",
-        "- **Sesgo de supervivencia:** el universo son los constituyentes **actuales** del S&P 500, que subieron mas que el "
-        "promedio historico. Eleva todos los niveles; las diferencias entre variantes (mismas entradas) se afectan menos.",
+        (
+            f"- **Universo:** {universe.note()} Las diferencias entre variantes (mismas entradas) dependen poco del sesgo."
+            if universe is not None
+            else "- **Sesgo de supervivencia:** el universo son los tickers de la watchlist y la cartera, que subieron mas "
+            "que el promedio historico. Eleva todos los niveles; las diferencias entre variantes se afectan menos."
+        ),
         "- **Las entradas se solapan en el tiempo**, asi que los intervalos de confianza remuestrean por mes de senal "
         "(1.000+ operaciones no son 1.000 observaciones independientes).",
         "- **Salida prematura:** salida sin perdida tras la cual el precio subio otro "
@@ -475,6 +491,7 @@ def run_solutions_report(
     *,
     cache_dir: Path,
     tickers: Sequence[str],
+    universe: HistoricalUniverse | None = None,
     base: V11Config,
     horizon: int = 126,
     step: int = 21,
@@ -482,7 +499,7 @@ def run_solutions_report(
     workers: int = 8,
 ) -> str:
     """Informe de reglas de salida para posiciones que **no despegan** (el Chandelier solo actua desde +1R)."""
-    series, missing = load_bars(cache_dir, [*tickers, "SPY"])
+    series, missing = load_bars(cache_dir, [*tickers, "SPY"], universe)
     stock_series = [b for b in series if b.ticker != "SPY"]
     names = ["adoptada", *bt.OVERLAYS]
     variants: list[tuple[str, V11Config | None]] = [(name, bt.variant_config(base, name)) for name in names]
@@ -490,7 +507,7 @@ def run_solutions_report(
     out = [
         "# Salidas para posiciones que no despegan",
         "",
-        f"Generado {dt.datetime.now():%Y-%m-%d %H:%M}. {len(stock_series)} tickers del S&P 500 (faltan: {len(missing)}), horizonte "
+        f"Generado {dt.datetime.now():%Y-%m-%d %H:%M}. {len(stock_series)} tickers (faltan: {len(missing)}), horizonte "
         f"{horizon} ruedas, una entrada por ticker cada {step} ruedas sobre su SMA200, misma base que `backtest-exits`.",
         "",
         "El Chandelier de la estrategia solo actua desde +1R; una posicion que nunca sube queda con el stop inicial (5 x ATR, hasta 30 %). "

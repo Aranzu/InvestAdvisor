@@ -1,52 +1,58 @@
-# Backtest de cartera (2009-01-13 a 2026-11-20)
+# Backtest de cartera (2007-01-17 a 2026-12-04)
 
-Comando: `swing validar` (offline, desde `cache/bars`, ~10 s). Ejecutado el 2026-11-20 para decidir la reforma de
-`config/v11.yaml` (ver `docs/PROPUESTA_REFORMA_v12.md`). **No valida la seleccion**: no hay fundamentales con su fecha original.
+Comando: `swing validar` (offline, ~20 s; `swing validar --actualizar` rearma el universo historico y baja velas desde 2006 y
+dividendos, una vez al mes). Ejecutado el 2026-12-06 con el universo historico comun. La version anterior (2026-11-20, universo de
+hoy, 2009-2026, sin costos ni dividendos) daba al satelite 12,3 % anual contra 12,3 % del SPY: **ese resultado era sesgo de
+supervivencia** (ver la lectura). **No valida la seleccion por F-Score ni por factores** (ver `validar --seleccion` y `--factores`).
 
 ## Metodo
-- Satelite: cada fin de mes, los candidatos del S&P 500 (constituyentes actuales) sobre su SMA200, a menos de 20 % de su SMA50 y en el
-  tercio superior de momentum 12-1; se entra a la apertura siguiente con peso = riesgo / distancia al stop (tope de peso), stop de
-  5 x ATR (tope 30 %), cierre bajo el stop = salida a la apertura siguiente y Chandelier de 5 x ATR desde +1R.
-- Caja y bloque defensivo al 4 % anual. Mezclas con rebalanceo mensual. Todo en USD, sin costos ni impuestos.
-- Variantes: reglas v11 (2 % de riesgo, 15 posiciones, 12 % de peso, SPY bajo su SMA200 bloquea compras) contra la reforma (1 %,
-  12 posiciones, 8 % de peso) con el regimen de mercado de cuatro formas (bloquea, reduce 50 %, compra a medio riesgo, ninguno).
+- Universo point-in-time (`services/universo_historico.py`): cada mes solo se compran miembros del S&P 500 y S&P 400 de ese mes
+  (el S&P 400 desde 2012, donde parte su tabla de cambios; antes, solo el S&P 500), con 202 empresas que salieron del indice y siguen
+  cotizando. Quedan fuera 473 que salieron por adquisicion o quiebra (sin precios gratuitos): sesgo residual.
+- Satelite: cada fin de mes, los elegibles sobre su SMA200, a menos de 20 % de su SMA50 y en el tercio superior de momentum 12-1; se
+  entra a la apertura siguiente con peso = riesgo / distancia al stop (tope de peso), stop de 5 x ATR (tope 30 %), cierre bajo el stop
+  = salida a la apertura siguiente y Chandelier de 5 x ATR desde +1R.
+- Costos estimados de XTB para una cuenta en CLP: 0,55 % por compra y por venta (conversion de moneda 0,5 % + diferencial 0,05 %).
+  Dividendos cobrados netos de 15 % de retencion, tambien en el SPY. Caja y bloque defensivo al 4 % anual. Mezclas con rebalanceo
+  mensual (sin costo). Todo en USD, sin impuestos chilenos.
 
-## Resultados (`swing validar`, 2026-11-20)
-| Estrategia | CAGR % | Vol % | Caida max % | Calmar | Peor 12m % |
-|---|---:|---:|---:|---:|---:|
-| SPY comprar y mantener | 12.29 | 17.78 | -34.1 | 0.36 | -21.01 |
-| Satelite: v11 actual (2 %, 15 pos, 12 % peso, regimen bloquea) | 14.06 | 17.27 | -26.92 | 0.52 | -20.92 |
-| Satelite: v12 satelite (1 %, 12 pos, 8 % peso, regimen bloquea) | 11.88 | 15.25 | -23.97 | 0.5 | -17.9 |
-| Satelite: v12 satelite + reduce 50 % bajo SMA200 | 11.66 | 14.04 | -21.02 | 0.55 | -16.99 |
-| Satelite: v11 + reduce 50 % bajo SMA200 | 13.53 | 16.06 | -26.28 | 0.52 | -21.14 |
-| Satelite: v12 sin regimen | 15.07 | 16.25 | -24.62 | 0.61 | -14.82 |
-| Satelite: v12 compra a medio riesgo bajo SMA200 | 12.33 | 14.29 | -23.47 | 0.53 | -12.96 |
-| Satelite: v11 sin regimen | 15.3 | 17.63 | -28.92 | 0.53 | -22.5 |
-| Satelite: 1,5 %, 12 pos, 10 % peso, sin regimen | 19.89 | 22.51 | -33.7 | 0.59 | -20.73 |
-| Mezcla 35 nucleo / 30 satelite (v12 adoptada: medio riesgo bajo SMA200) / 35 defensivo | 9.76 | 9.38 | -17.35 | 0.56 | -8.85 |
-| Mezcla 40 nucleo / 40 satelite (v12 adoptada: medio riesgo bajo SMA200) / 20 defensivo | 11.01 | 11.44 | -20.58 | 0.54 | -11.56 |
-| Mezcla 50 nucleo / 30 satelite (v12 adoptada: medio riesgo bajo SMA200) / 20 defensivo | 11.02 | 11.9 | -22.38 | 0.49 | -12.31 |
-| Mezcla 60 nucleo / 20 satelite (v12 adoptada: medio riesgo bajo SMA200) / 20 defensivo | 11.02 | 12.51 | -24.19 | 0.46 | -13.13 |
-| Mezcla 35 nucleo / 30 satelite (v12 sin regimen) / 35 defensivo | 10.59 | 10.03 | -18.23 | 0.58 | -9.74 |
-| Mezcla 40 nucleo / 40 satelite (v12 sin regimen) / 20 defensivo | 12.12 | 12.3 | -21.74 | 0.56 | -12.75 |
-| Mezcla 50 nucleo / 30 satelite (v12 sin regimen) / 20 defensivo | 11.85 | 12.54 | -23.25 | 0.51 | -13.21 |
-| Mezcla 60 nucleo / 20 satelite (v12 sin regimen) / 20 defensivo | 11.56 | 12.93 | -24.77 | 0.47 | -13.71 |
+## Resultados (`swing validar`, 2026-12-06)
+| Estrategia | CAGR % | Vol % | Caida max % | Calmar | Peor 12m % | Caida 2008-09 % | Caida 2022 % |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| SPY comprar y mantener (con dividendos) | 10.22 | 19.6 | -55.39 | 0.18 | -47.55 | -55.39 | -24.63 |
+| Satelite: v11 actual (2 %, 15 pos, 12 % peso, regimen bloquea) | 4.58 | 15.75 | -30.66 | 0.15 | -21.43 | -16.32 | -15.1 |
+| Satelite: v12 satelite (1 %, 12 pos, 8 % peso, regimen bloquea) | 5.23 | 14.47 | -25.47 | 0.21 | -17.32 | -14.88 | -14.11 |
+| Satelite: v12 satelite + reduce 50 % bajo SMA200 | 5.5 | 13.42 | -22.65 | 0.24 | -16.57 | -11.27 | -10.25 |
+| Satelite: v12 sin regimen | 3.25 | 14.87 | -42.31 | 0.08 | -36.91 | -42.31 | -14.37 |
+| Satelite: v12 compra a medio riesgo bajo SMA200 (adoptada) | 3.46 | 13.04 | -30.06 | 0.12 | -22.52 | -28.44 | -11.38 |
+| Satelite: 1,5 %, 12 pos, 10 % peso, sin regimen | 2.48 | 21.17 | -57.0 | 0.04 | -52.11 | -57.0 | -21.22 |
+| Referencia: adoptada sin costos | 4.8 | 13.04 | -27.23 | 0.18 | -21.65 | -27.23 | -11.04 |
+| Referencia: adoptada con el indice de HOY (sesgo de supervivencia) | 11.53 | 14.35 | -27.39 | 0.42 | -19.99 | -23.41 | -9.78 |
+| Mezcla 35 nucleo / 30 satelite (adoptada) / 35 defensivo | 6.3 | 9.56 | -29.75 | 0.21 | -22.98 | -29.75 | -10.25 |
+| Mezcla 40 nucleo / 40 satelite (adoptada) / 20 defensivo | 6.52 | 11.57 | -35.32 | 0.18 | -27.32 | -35.32 | -12.39 |
+| Mezcla 50 nucleo / 30 satelite (adoptada) / 20 defensivo | 7.2 | 12.36 | -38.29 | 0.19 | -30.5 | -38.29 | -13.92 |
+| Mezcla 60 nucleo / 20 satelite (adoptada) / 20 defensivo | 7.87 | 13.29 | -41.15 | 0.19 | -33.58 | -41.15 | -15.76 |
+
+Satelite adoptado contra SPY por tramos (CAGR): 2007-2011 -1,6 % contra -0,8 %; 2012-2016 8,3 % contra 13,9 %; 2017-2021 3,1 %
+contra 17,9 %; 2022-2026 4,1 % contra 10,2 %.
 
 ## Lectura
-1. **El tamano de 1 % mejora el riesgo sin costar retorno:** sin regimen, v11 (2 %) da 15,3 % anual con caida maxima de -28,9 % y peor
-   ano de -22,5 %; la reforma (1 %) da 15,1 %, -24,6 % y -14,8 %.
-2. **Bloquear compras con SPY bajo su SMA200 cuesta ~3 puntos de retorno anual** (11,9 % contra 15,1 %) **sin bajar la caida maxima**.
-   Reducir a la mitad lo ya comprado baja la caida (-21,0 %) pero tambien el retorno (11,7 %). Comprar a medio riesgo queda en medio
-   (12,3 %, -23,5 %, y el mejor peor ano de 12 meses: -13,0 %). **Se adopto esta ultima** como compromiso: la muestra empieza en 2009 y
-   no incluye la caida de 2008, donde un filtro de tendencia si ayuda.
-3. **Nucleo + satelite + defensivo:** con la estructura adoptada (35 % nucleo, 30 % satelite, 35 % defensivo y caja; el defensivo rinde
-   4 % en la simulacion), da 9,8 % anual, caida maxima de -17,4 % y peor ano de -8,9 %, contra 12,3 %, -34,1 % y -21,0 % de comprar y
-   mantener SPY (Calmar 0,56 contra 0,36). Menos retorno bruto, la mitad de caida. Con oro y bonos reales el defensivo se mueve mas que
-   la caja: es una cota optimista de su estabilidad.
-4. Subir el riesgo a 1,5 % con 10 % de peso da 20 % anual pero con -32,9 % de caida maxima: es apalancar el satelite, no un mejor sistema.
+1. **El satelite por momentum no le gana al SPY.** Sin sesgo de supervivencia rinde 3,5 % anual (4,8 % sin costos) contra 10,2 % del
+   SPY con dividendos, y pierde en los cuatro tramos de cinco anos. Las mismas reglas sobre el indice de hoy dan 11,5 %: casi toda la
+   diferencia viene de comprar en el pasado empresas que entraron al indice despues *porque* ya habian subido (con solo los miembros de
+   hoy, pero en las fechas en que eran miembros, da 4,5 %). Las empresas recuperadas no explican la caida (sin ellas, 4,5 %).
+2. **Lo que si hace el satelite es bajar la caida:** -30 % contra -55 % del SPY, y -28 % contra -55 % en 2008-2009. Bloquear compras o
+   reducir a la mitad bajo la SMA200 la baja mas (-25 % / -23 %, 5,2-5,5 % anual). Es control de riesgo, no fuente de retorno.
+3. **Los costos pesan ~1,3 puntos al ano** (4,8 % a 3,5 %) con la rotacion mensual del satelite; la conversion de moneda de 0,5 % por
+   lado es la mayor parte.
+4. **Nucleo + satelite + defensivo:** la estructura adoptada (35/30/35) da 6,3 % anual con caida maxima de -29,8 % contra 10,2 % y
+   -55,4 % del SPY. Mas nucleo sube el retorno y la caida casi en linea con el SPY: el satelite resta retorno en todas las mezclas.
+   Con oro y bonos reales el defensivo se mueve mas que la caja: es una cota optimista de su estabilidad.
+5. Subir el riesgo a 1,5 % con 10 % de peso es lo peor: 2,5 % anual y -57 % de caida.
 
 ## Limites
-- Universo = S&P 500 **actual** (sesgo de supervivencia: favorece al satelite y no a SPY). Sin F-Score ni costos ni impuestos.
-- Empieza en 2009 (periodo con 252 ruedas de calentamiento desde 2008): excluye la caida de 2008-2009.
-- Un solo camino historico y parametros no optimizados; en USD, sin el efecto del tipo de cambio.
+- Sesgo de supervivencia residual: 473 empresas que salieron por adquisicion o quiebra no tienen precios gratuitos; la tabla del S&P 500
+  tiene pocos cambios antes de 2007 y la del S&P 400 parte en 2012.
+- Sin F-Score ni factores (la seleccion se mide aparte); sin impuestos chilenos; un solo camino historico y parametros no optimizados;
+  en USD, sin el efecto del tipo de cambio.
 - El modo defensivo (R8) y el presupuesto de estres no estan en la simulacion.

@@ -208,6 +208,9 @@ class V11Config(StrictModel):
     monthly_contribution_clp: float | None = Field(default=None, gt=0.0)  # aporte regular (estima la convergencia)
     core_target_pct: float | None = Field(default=None, ge=0.0, le=100.0)
     defensive_target_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+    # Tope del satelite (acciones individuales, % del patrimonio): sobre el, no hay compras nuevas en el satelite (las posiciones
+    # se mantienen hasta su stop o tesis rota) y el aporte va al nucleo y al defensivo. ``None`` = sin tope.
+    satellite_max_pct: float | None = Field(default=None, ge=0.0, le=100.0)
     # SPY bajo su SMA200: ``block`` frena toda compra; ``scale`` permite comprar con el riesgo escalado.
     regime_mode: Literal["block", "scale"] = "block"
     regime_entry_scale: float = Field(default=0.5, gt=0.0, le=1.0)

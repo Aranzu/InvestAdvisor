@@ -21,10 +21,19 @@ MAX_AGE = dt.timedelta(days=7)
 
 
 def _yfinance_dividends(symbol: str) -> Dividends | None:
+    return _yfinance_actions(symbol, "dividends")
+
+
+def _yfinance_splits(symbol: str) -> Dividends | None:
+    return _yfinance_actions(symbol, "splits")
+
+
+def _yfinance_actions(symbol: str, kind: str) -> Dividends | None:
+    """Dividendos (monto por accion) o splits (acciones nuevas por cada una vieja) que publica Yahoo."""
     import yfinance as yf
 
     try:
-        series = yf.Ticker(symbol).dividends
+        series = getattr(yf.Ticker(symbol), kind)
     except Exception:  # yfinance no expone una jerarquia estable de errores
         return None
     out: Dividends = []
@@ -40,6 +49,8 @@ def _yfinance_dividends(symbol: str) -> Dividends | None:
 
 
 class DividendsCache:
+    max_age = MAX_AGE
+
     def __init__(self, root: Path, *, offline: bool = False, fetcher: Fetcher = _yfinance_dividends) -> None:
         self.root = root
         self.offline = offline
@@ -61,7 +72,7 @@ class DividendsCache:
     def get(self, ticker: str) -> Dividends | None:
         """Dividendos del ticker (fecha ex, monto). ``None`` = no se sabe (sin cache y sin red)."""
         path = self._path(ticker)
-        fresh = path.is_file() and dt.datetime.now() - dt.datetime.fromtimestamp(path.stat().st_mtime) < MAX_AGE
+        fresh = path.is_file() and dt.datetime.now() - dt.datetime.fromtimestamp(path.stat().st_mtime) < self.max_age
         if path.is_file() and (fresh or self.offline):
             return self._read(path)
         if self.offline:
@@ -97,3 +108,20 @@ def total_return_index(dates: list[dt.date], closes: list[float], dividends: Div
         prev = closes[i - 1]
         out.append(out[-1] * ((closes[i] + cash) / prev) if prev > 0.0 else out[-1])
     return out
+
+
+class SplitsCache(DividendsCache):
+    """Splits publicados por Yahoo (fecha, acciones nuevas por cada una vieja), cache en ``cache/splits``.
+
+    Se renueva cada dia: un split de ayer debe verse hoy para no confundirlo con un desplome.
+    """
+
+    max_age = dt.timedelta(days=1)
+
+    def __init__(self, root: Path, *, offline: bool = False, fetcher: Fetcher = _yfinance_splits) -> None:
+        super().__init__(root, offline=offline, fetcher=fetcher)
+
+
+def confirmed_split(jump_day: dt.date, splits: Dividends, *, window_days: int = 5) -> bool:
+    """Hay un split publicado a ``window_days`` o menos del salto de precio."""
+    return any(abs((day - jump_day).days) <= window_days for day, _ in splits)

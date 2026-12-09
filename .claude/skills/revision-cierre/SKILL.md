@@ -40,7 +40,7 @@ razón válida. Solo pregunta si falta algo que no puedes resolver (p. ej. no ha
   Tu trabajo es **juzgar** eso, no volver a buscarlo. Abre
   `output/stats_*.md` solo para filas concretas: la tabla "Earnings, analistas y deterioro de tesis"
   trae la fecha de resultados y las revisiones de analistas de cada ticker.
-- Verifica a mano una fila (peso = valor ÷ patrimonio; stop = ancla × (1 − min(30 %, 3×ATR%))).
+- Verifica a mano una fila (peso = valor ÷ patrimonio; stop = ancla × (1 − min(30 %, 5×ATR%))).
 
 ## 2. Investigar TODAS las posiciones (en paralelo, en una sola tanda)
 Lanza todo **en el mismo mensaje**, para que corra en paralelo:
@@ -146,7 +146,7 @@ Solo lo que no existe o no se pudo abrir tras intentarlo (di qué intentaste).
 - Las compras fuera de las reglas caben en el bolsillo libre (3 % del patrimonio) sólo con stop definido antes y 24 horas de espera.
 
 ## 6. Compras (solo si el usuario las pide o hay caja y cupo)
-- Bloqueadas si: más de 12 posiciones, pérdida en estrés > 30 %, factor (30 %) o tema (25 %) sobre su tope o
+- Bloqueadas si: satélite (acciones) en su tope de 10 % del patrimonio (desde el 2026-12-09; el aporte va a núcleo y defensivo, sin vender), más de 12 posiciones, pérdida en estrés > 30 %, factor (30 %) o tema (25 %) sobre su tope o
   modo defensivo (caída ≥ 15 %). Con SPY bajo su SMA200 se puede comprar con la mitad del riesgo.
 - `swing screen` (lento; por defecto el **screen por factores** sobre S&P 500 + S&P 400: score por percentiles dentro de la
   sub-industria, y por candidato un **valor razonable** contra su propia historia, el **crecimiento implicito** en el precio

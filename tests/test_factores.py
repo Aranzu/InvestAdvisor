@@ -156,3 +156,31 @@ def test_config_factores_rechaza_factor_desconocido() -> None:
     with pytest.raises(ValueError):
         FactorScreenConfig(weights={"no_existe": 1.0})
     assert FactorScreenConfig().top == 15
+
+
+def test_corrige_trimestre_informado_en_miles() -> None:
+    data = _data()
+    facts = data.quarterly[1]["net_income"]
+    k = next(i for i, f in enumerate(facts) if f.end == D(2021, 6, 30))
+    good = facts[k].value
+    facts[k] = Fact(facts[k].end, good / 1000.0)
+    assert fix_scale(data) >= 1
+    assert next(f for f in data.quarterly[1]["net_income"] if f.end == D(2021, 6, 30)).value == pytest.approx(good)
+
+
+def test_avisa_anual_que_no_cuadra_con_sus_trimestres(monkeypatch: pytest.MonkeyPatch) -> None:
+    from swing.core import factores
+    from swing.core.factores import coherence_warnings
+
+    monkeypatch.setattr(factores, "_MATERIAL_USD", 0.0)  # los datos de prueba son chicos
+
+    data = _data()
+    assert coherence_warnings(data, 1, D(2023, 6, 1)) == []
+    good = data.annual[1]["net_income"][2022]
+    # como MIDD: anual con otra base que los trimestres reexpresados; el Q4 deducido absorbe todo el desajuste
+    data.annual[1]["net_income"][2022] = Fact(good.end, good.value * 5.0)
+    data.quarterly[1]["net_income"] = [f for f in data.quarterly[1]["net_income"] if f.end != D(2022, 12, 31)]
+    data.derived.clear()
+    derive_fourth_quarters(data)
+    warnings = coherence_warnings(data, 1, D(2023, 6, 1))
+    assert len(warnings) == 1 and warnings[0].startswith("utilidad neta") and "deducido" in warnings[0]

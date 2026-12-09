@@ -120,7 +120,7 @@ def collect(
             raw = news.headlines(ticker, names.get(ticker), days=cfg.news_days)
             if raw is None:
                 return []
-            return [h.to_dict() for h in news_core.select(raw, limit=cfg.news_max_items, since=limit_from)]
+            return [h.to_dict() for h in news_core.select(raw, limit=cfg.news_max_items, since=limit_from, about=(ticker, names.get(ticker)))]
 
         before_news = news.failures
         wanted = [t for t in tickers if t not in instruments]

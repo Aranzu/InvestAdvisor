@@ -34,6 +34,7 @@ import pandas as pd
 
 from swing.adapters.cache import CacheError
 from swing.adapters.data_yahoo import DataUnavailable, YahooDataProvider
+from swing.adapters.dividends import DividendsCache, total_return_index
 from swing.adapters.finviz import FinvizProvider, FinvizSnapshot
 from swing.adapters.fundamentals import YahooFundamentalsProvider
 from swing.adapters.tradingeconomics import TeCommodity, TradingEconomicsProvider
@@ -41,7 +42,7 @@ from swing.core import v11 as v11_rules
 from swing.core.analysis import Analysis, ExtMarket, Market, PositionView, Quote, analyze
 from swing.core.calendar import SessionCalendar
 from swing.core.commodities import COMMODITIES, Commodity, CommoditySpec
-from swing.core.equity_curve import EquityCurve, build_curve
+from swing.core.equity_curve import EquityCurve, benchmark_clp, build_curve, relative_performance
 from swing.core.fundamentals import Fundamentals
 from swing.core.indicators import atr, heikin_ashi_state, rsi, sma, smoothed_heikin_ashi
 from swing.core.market import PriceSeries
@@ -101,6 +102,7 @@ def collect_stats(
     factors: FactorsConfig | None = None,
     v11_ledger_path: Path | None = None,
     persist_state: bool = True,
+    dividends: DividendsCache | None = None,
 ) -> StatsReport:
     """Arma el informe por posición abierta. Nunca levanta por un ticker sin datos."""
     if factors is not None:
@@ -187,6 +189,7 @@ def collect_stats(
     panel["factor_max_pct"] = {factor_name: factor_max} if factor_name and factor_max is not None else {}
     panel.update(_cash_history(model, analysis))
     curve = _equity_curve(model, bars, market, price_series, analysis, v11)
+    performance = _performance(curve, bars, model, market.today, analysis, v11, dividends)
     v11_prior = load_v11_ledger(v11_ledger_path) if v11_ledger_path is not None else {}
     v11_closed = load_v11_closed(v11_ledger_path) if v11_ledger_path is not None else {}
     evaluated = v11_rules.evaluate(
@@ -221,6 +224,7 @@ def collect_stats(
             "beta_qqq": beta_qqq,
             "drawdown_pct": curve.drawdown_pct if curve is not None else None,
             "drawdown_mode": curve.mode if curve is not None else "normal",
+            "performance": performance,
             "equity_curve": None
             if curve is None
             else {
@@ -485,7 +489,7 @@ def _equity_curve(
         series, _ = _series(bars, ticker, market.today, BAR_WINDOW_DAYS)
         if series is not None and not series.is_empty:
             prices[ticker] = series
-    rates = _fx_history(bars, model, market.today)
+    rates = _fx_history(bars, model, market.today, _history_days(model, market.today))
     return build_curve(
         cash_ops=model.cash,
         closed=model.closed,
@@ -562,11 +566,49 @@ def _beta(
     return None if math.isnan(value) else value
 
 
-def _fx_history(bars: YahooDataProvider, model: PositionReport, today: dt.date) -> dict[dt.date, float]:
+def _history_days(model: PositionReport, today: dt.date) -> int:
+    """Dias desde el primer movimiento de caja (al menos la ventana normal), para cubrir toda la cuenta."""
+    first = min((op.when.date() for op in model.cash), default=today)
+    return max(BAR_WINDOW_DAYS, (today - first).days + 10)
+
+
+def _performance(
+    curve: EquityCurve | None,
+    bars: YahooDataProvider,
+    model: PositionReport,
+    today: dt.date,
+    analysis: Analysis,
+    cfg: V11Config,
+    dividends: DividendsCache | None,
+) -> list[dict[str, object]]:
+    """Rentabilidad real (valor cuota, neta de aportes) contra el SPY con dividendos, ambos en CLP."""
+    if curve is None or not curve.units:
+        return []
+    window = _history_days(model, today)
+    spy, _ = _series(bars, "SPY", today, window)
+    if spy is None or spy.is_empty:
+        return []
+    dates = [bar.date for bar in spy.bars]
+    closes = [bar.close for bar in spy.bars]
+    paid = dividends.get("SPY") if dividends is not None else None
+    total = total_return_index(dates, closes, paid)
+    bench = benchmark_clp(list(zip(dates, total, strict=True)), _fx_history(bars, model, today, window), analysis.fx or 1.0)
+    out: list[dict[str, object]] = []
+    for since, label in ((cfg.start_date, "desde el inicio de v11"), (curve.units[0][0], "desde el primer aporte")):
+        row = relative_performance(curve.units, bench, since, label)
+        if row is not None:
+            row["dividends"] = paid is not None
+            out.append(row)
+    return out
+
+
+def _fx_history(
+    bars: YahooDataProvider, model: PositionReport, today: dt.date, window_days: int = BAR_WINDOW_DAYS
+) -> dict[dt.date, float]:
     """Tipo de cambio diario: velas cortas de Yahoo y, si faltan, el FX de las filas."""
     rates: dict[dt.date, float] = {}
     for symbol in ("CLP=X", "USDCLP=X"):
-        series, _ = _series(bars, symbol, today, BAR_WINDOW_DAYS)
+        series, _ = _series(bars, symbol, today, window_days)
         if series is None or series.is_empty:
             continue
         for bar in series.bars:
@@ -1011,6 +1053,8 @@ def _yahoo_fields(f: Fundamentals) -> dict[str, object]:
             "eps_growth_estimate": _pct(f.eps_growth_estimate),
             "revenue_growth_estimate": _pct(f.revenue_growth_estimate),
             "fcf_last_q": f.fcf_last_q,
+            "cfo_last_q": f.cfo_last_q,
+            "cfo_prior_q": f.cfo_prior_q,
             "fcf_prior_q": f.fcf_prior_q,
             "net_debt": f.net_debt,
             "net_debt_change": f.net_debt_change,

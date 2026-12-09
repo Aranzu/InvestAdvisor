@@ -20,6 +20,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
+from swing.core.factores import is_balance_sheet_financial
 from swing.core.models import ThesisRules
 
 STATUS_ORDER = {"ROTA": 0, "REVISAR": 1, "EN RIESGO": 2, "INTACTA": 3, "N/A": 4}
@@ -111,6 +112,7 @@ def evaluate(
     broken: list[str] = []
     review: list[str] = []
     risk: list[str] = []
+    notes: list[str] = []  # hechos que se informan sin cambiar el estado
 
     margin_q = _num(fields.get("oper_margin_last_q"))
     margin_ttm = _num(fields.get("oper_margin"))
@@ -128,9 +130,18 @@ def evaluate(
         if severity == "critica":
             review.append(f"SEC {label}")
 
+    # En bancos y aseguradoras el flujo operativo incluye depositos, prestamos y primas: FCF y deuda neta no miden lo
+    # mismo que en una empresa comun (igual que en el screen por factores).
+    financial = is_balance_sheet_financial(str(fields.get("industry") or ""))
     fcf_last, fcf_prior = _num(fields.get("fcf_last_q")), _num(fields.get("fcf_prior_q"))
-    if fcf_last is not None and fcf_prior is not None and fcf_last < 0.0 and fcf_prior < 0.0:
-        risk.append(f"FCF negativo dos trimestres ({fcf_prior / 1e6:,.0f} y {fcf_last / 1e6:,.0f} M)")
+    cfo_last, cfo_prior = _num(fields.get("cfo_last_q")), _num(fields.get("cfo_prior_q"))
+    if not financial and fcf_last is not None and fcf_prior is not None and fcf_last < 0.0 and fcf_prior < 0.0:
+        detail = f"({fcf_prior / 1e6:,.0f} y {fcf_last / 1e6:,.0f} M)"
+        if cfo_last is not None and cfo_prior is not None and cfo_last > 0.0 and cfo_prior > 0.0:
+            # Caja operativa positiva: el FCF es negativo por inversion (capex). Se informa, no pone la tesis en riesgo.
+            notes.append(f"FCF negativo dos trimestres por inversion {detail}; caja operativa positiva")
+        else:
+            risk.append(f"FCF negativo dos trimestres {detail} con caja operativa negativa")
     yoy = _num(fields.get("oper_margin_yoy_bps"))
     if yoy is not None and yoy <= rules.margin_yoy_risk_bps:
         risk.append(f"margen operativo {yoy:+.0f} pb interanual (umbral {rules.margin_yoy_risk_bps:+.0f})")
@@ -145,7 +156,7 @@ def evaluate(
         risk.append(f"ingresos {growth:+.1f} % interanual (piso {rules.revenue_growth_floor_pct:+.0f} %)")
     net_debt, change = _num(fields.get("net_debt")), _num(fields.get("net_debt_change"))
     market_cap = _num(fields.get("market_cap"))
-    if net_debt is not None and change is not None:
+    if net_debt is not None and change is not None and not financial:
         prior = net_debt - change
         # Una base chica infla el %: el salto debe pesar ademas >= 2 % de la capitalizacion (si se conoce).
         material = market_cap is None or market_cap <= 0.0 or change >= 0.02 * market_cap
@@ -163,7 +174,7 @@ def evaluate(
     return ThesisStatus(
         ticker=spec.ticker,
         status=status,
-        reasons=tuple(broken + review + risk),
+        reasons=tuple(broken + review + risk + notes),
         motivo=spec.motivo,
         invalida=spec.invalida,
         missing_motive=not spec.has_motive,

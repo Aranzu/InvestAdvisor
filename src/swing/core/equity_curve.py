@@ -40,6 +40,7 @@ class EquityCurve:
     current_equity_clp: float = 0.0
     max_equity_adjusted_clp: float = 0.0
     missing_tickers: tuple[str, ...] = ()
+    units: tuple[tuple[dt.date, float], ...] = ()  # valor cuota diario (base 100), para comparar contra el SPY
 
 
 def build_curve(
@@ -83,6 +84,7 @@ def build_curve(
     day = start
     points = 0
     missing: set[str] = set()
+    units: list[tuple[dt.date, float]] = []
     while day <= today:
         cash += events.get(day, 0.0)
         flow = flows.get(day, 0.0)
@@ -104,6 +106,7 @@ def build_curve(
                 unit_value *= 1.0 + daily_return
         if value > 0.0:
             points += 1
+            units.append((day, unit_value))
             current_value = value
             if value > max_equity:
                 max_equity = value
@@ -135,7 +138,59 @@ def build_curve(
         current_equity_clp=current_value,
         max_equity_adjusted_clp=adjusted,
         missing_tickers=tuple(sorted(missing)),
+        units=tuple(units),
     )
+
+
+def benchmark_clp(
+    total_return_usd: Sequence[tuple[dt.date, float]], fx_by_date: Mapping[dt.date, float] | None, fallback_fx: float
+) -> list[tuple[dt.date, float]]:
+    """Indice de retorno total del benchmark (USD) llevado a CLP con el tipo de cambio de cada dia."""
+    fx = _fx_series(fx_by_date or {}, fallback_fx)
+    return [(day, value * _fx_at(fx, day, fallback_fx)) for day, value in total_return_usd]
+
+
+def relative_performance(
+    units: Sequence[tuple[dt.date, float]],
+    benchmark: Sequence[tuple[dt.date, float]],
+    since: dt.date,
+    label: str,
+) -> dict[str, object] | None:
+    """Retorno del valor cuota y del benchmark (ambos en CLP) desde el cierre anterior a ``since``.
+
+    Si ``since`` es anterior a la curva, se parte del primer punto. ``None`` si falta historia de alguno.
+    """
+    if not units or not benchmark:
+        return None
+    base_day = _base_day([day for day, _ in units], since)
+    if base_day is None:
+        return None
+    end_day = units[-1][0]
+    mine_start, mine_end = _value_at(units, base_day), units[-1][1]
+    bench_start, bench_end = _value_at(benchmark, base_day), _value_at(benchmark, end_day)
+    if not mine_start or not bench_start or bench_end is None or base_day >= end_day:
+        return None
+    mine = (mine_end / mine_start - 1.0) * 100.0
+    bench = (bench_end / bench_start - 1.0) * 100.0
+    return {
+        "label": label,
+        "since": base_day.isoformat(),
+        "until": end_day.isoformat(),
+        "portfolio_pct": mine,
+        "benchmark_pct": bench,
+        "excess_pct": mine - bench,
+    }
+
+
+def _base_day(days: Sequence[dt.date], since: dt.date) -> dt.date | None:
+    before = [day for day in days if day < since]
+    return before[-1] if before else (days[0] if days else None)
+
+
+def _value_at(points: Sequence[tuple[dt.date, float]], day: dt.date) -> float | None:
+    dates = [d for d, _ in points]
+    index = bisect.bisect_right(dates, day) - 1
+    return points[index][1] if index >= 0 else None
 
 
 def _cash_by_date(ops: Sequence[CashOp]) -> dict[dt.date, float]:

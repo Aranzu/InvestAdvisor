@@ -36,6 +36,7 @@ from swing.adapters.data_yahoo import (
     sectors_from,
     to_yahoo_symbol,
 )
+from swing.adapters.dividends import DividendsCache, SplitsCache
 from swing.adapters.finviz import provider_from_project as finviz_provider_from_project
 from swing.adapters.fundamentals import provider_from_project as fundamentals_provider_from_project
 from swing.adapters.news import provider_from_project as news_provider_from_project
@@ -67,7 +68,15 @@ from swing.core.news import select as news_select
 from swing.core.reasons import Reason
 from swing.core.report import PositionReport
 from swing.core.report import group_open as _group_open
-from swing.core.review import Order, build_orders, coverage_gaps, parse_notes, purchase_deviations, render_review
+from swing.core.review import (
+    Order,
+    build_orders,
+    coverage_gaps,
+    overdue_alarms,
+    parse_notes,
+    purchase_deviations,
+    render_review,
+)
 from swing.core.screen_journal import GroupSummary, HorizonSummary
 from swing.core.screen_report import ScreenReport, render_screen_report
 from swing.core.stats import StatsReport, render_stats_summary
@@ -99,6 +108,7 @@ from swing.services.screen_support import num as _num
 from swing.services.screen_support import pct as _pct
 from swing.services.stats import collect_stats as _collect_stats
 from swing.services.stats import save_report as _save_stats_report
+from swing.services.universo_historico import HistoricalUniverse
 from swing.services.v11_state import load_v11_closed, load_v11_summary
 
 app = typer.Typer(
@@ -215,6 +225,7 @@ def _collect_and_save_stats(
         v11=v11_cfg,
         v11_ledger_path=_ledger_path("v11_ledger.json"),
         persist_state=not offline,  # con --offline los precios son de cache: no mover stops
+        dividends=DividendsCache(provider.cache.root.parent / "dividends", offline=offline),
     )
     stats_report = _attach_intel(stats_report, strategy, v11_cfg, cache_dir, offline, today)
     informe = _render_stats(stats_report, show_context=show_context, include_json=False)
@@ -446,11 +457,9 @@ def _update_journal(
     path = _ledger_path("diario_cierre.jsonl")
     previous = load_journal(path)
     prices = {str(r["ticker"]): float(r["price"]) for r in rows if isinstance(r, dict) and r.get("price")}
-    lines = [
-        f"{item['date']} {item['ticker']}: {item['ret_pct']:+.1f} % en {item['sessions']} ses.; "
-        f"orden {item['order'] or '-'}" + (" (bajo el stop de entonces)" if item["below_stop"] else "")
-        for item in decision_journal.outcomes(previous, prices, today, adjusted=_adjusted_closes(previous))[-20:]
-    ]
+    spy = _cached_closes(["SPY"]).get("SPY")
+    items = decision_journal.outcomes(previous, prices, today, adjusted=_adjusted_closes(previous), benchmark=spy)
+    lines = decision_journal.summary_lines(items)
     if persist and v11_should_persist(today, cfg):
         entries = decision_journal.make_entries(today, [r for r in rows if isinstance(r, dict)], by_ticker)
         save_journal(path, decision_journal.merge(previous, entries))
@@ -683,7 +692,7 @@ def review(
         judgment_lines=judgment_lines,
     )
     if parsed is not None and (parsed.sections or parsed.tickers):
-        for gap in coverage_gaps(parsed, held):
+        for gap in coverage_gaps(parsed, held, overdue_alarms(stats_report)):
             typer.secho(f"  cobertura: {gap}", fg=typer.colors.YELLOW)
 
     target = out if out is not None else _review_path(report_path, dt.datetime.now())
@@ -698,7 +707,8 @@ def review(
     if not orders:
         typer.echo("  sin ordenes por regla")
     for line in journal_lines:
-        typer.echo(f"  diario: {line}")
+        if line.startswith("**"):  # el detalle por ticker queda en el informe (Anexo C)
+            typer.echo(f"  diario: {line.replace('**', '')}")
     if orders:
         raise typer.Exit(code=2)
 
@@ -729,6 +739,14 @@ def validar(
     ] = False,
     desde: Annotated[str, typer.Option("--desde", help="Inicio del backtest de seleccion (AAAA-MM-DD).")] = "2012-06-01",
     top: Annotated[int, typer.Option("--top", min=3, max=50, help="Candidatos por mes en el backtest de seleccion.")] = 10,
+    actualizar: Annotated[
+        bool,
+        typer.Option(
+            "--actualizar",
+            help="Rearma el universo historico (miembros del S&P 500/400 de cada mes) y baja velas desde 2006 y dividendos "
+            "(la primera vez ~15-30 min; despues offline).",
+        ),
+    ] = False,
 ) -> None:
     """Validacion offline de la reforma: backtest de cartera y calibracion de los golpes de estres.
 
@@ -749,7 +767,12 @@ def validar(
         )
         raise typer.Exit(code=1)
     now = dt.datetime.now()
-    parts = [run_cartera(bars_dir), run_estres(bars_dir, config_dir / "factors.yaml")]
+    history = _historical_universe(bars_dir.parent, refresh=actualizar)
+    dividends = DividendsCache(bars_dir.parent / "dividends", offline=True)
+    parts = [
+        run_cartera(bars_dir, history, dividends.get if history is not None else None),
+        run_estres(bars_dir, config_dir / "factors.yaml", history),
+    ]
     if seleccion:
         from swing.services.seleccion_backtest import run as run_seleccion
 
@@ -768,6 +791,7 @@ def validar(
                 start=start,
                 top=top,
                 progress=typer.echo,
+                history=history,
             )
         )
     if factores:
@@ -796,6 +820,26 @@ def validar(
     target.write_text(text + "\n", encoding="utf-8")
     _prune_outputs(target.parent, keep=(target,))
     typer.echo(f"Validacion escrita en {target}")
+
+
+def _historical_universe(cache_root: Path, *, refresh: bool) -> HistoricalUniverse | None:
+    """Universo historico comun de los backtests; con ``refresh`` lo rearma y baja la historia que falte."""
+    from swing.services import universo_historico
+
+    today = dt.date.today()
+    if refresh:
+        history = universo_historico.build(cache_root, today, typer.echo)
+        if history is not None:
+            universo_historico.prefetch(cache_root, history, today, typer.echo)
+        return history
+    history = universo_historico.build(cache_root, today, typer.echo, offline=True)
+    if history is None:
+        typer.secho(
+            "  aviso: sin universo historico (corre `swing validar --actualizar` una vez); se usa la cache de velas "
+            "con sesgo de supervivencia",
+            fg=typer.colors.YELLOW,
+        )
+    return history
 
 
 @app.command("backtest-exits")
@@ -853,7 +897,8 @@ def backtest_exits(
 
         raw = json.loads(ledger_file.read_text(encoding="utf-8"))
         held = list(raw.get("positions", raw)) if isinstance(raw, dict) else []
-    universe = exit_backtest.default_universe(watchlist.universe, held)
+    history = _historical_universe(root.parent, refresh=False)
+    universe = history.tickers if history is not None else exit_backtest.default_universe(watchlist.universe, held)
     typer.echo(
         f"backtest de salidas: {len(universe)} tickers, horizontes {horizon_list}, una entrada cada {step} ruedas"
     )
@@ -861,6 +906,7 @@ def backtest_exits(
         report = exit_backtest.run_solutions_report(
             cache_dir=root,
             tickers=universe,
+            universe=history,
             base=v11,
             horizon=horizon_list[0],
             step=step,
@@ -871,6 +917,7 @@ def backtest_exits(
         report = exit_backtest.run_report(
             cache_dir=root,
             tickers=universe,
+            universe=history,
             base=v11,
             horizons=horizon_list,
             step=step,
@@ -1058,7 +1105,7 @@ def _run_screener(
     calendar = SessionCalendar.us()
     today = _last_closed_session(calendar, strategy.data.min_minutes_after_close)
     series, missing = _collect_series(provider, list(tickers), today - dt.timedelta(days=BACKTEST_WARMUP_DAYS), today)
-    _warn_jumps(series)
+    _warn_jumps(series, SplitsCache(provider.cache.root.parent / "splits", offline=offline))
     frames: dict[str, IndicatorFrame] = {}
     for name, bars in series.items():
         frame = IndicatorFrame.build(bars, strategy)

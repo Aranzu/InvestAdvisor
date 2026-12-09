@@ -1,15 +1,20 @@
 """Calibra los golpes de estres (peores caidas historicas) del factor IA, del resto del S&P 500 y de SPY: ``swing validar``.
 
 Canastas con igual ponderacion y rebalanceo diario; el factor usa los tickers de ``config/factors.yaml`` con datos en el
-cache; universo = constituyentes actuales del S&P 500 (sesgo de supervivencia).
+cache. El "resto" usa el universo historico comun (miembros del S&P 500 y S&P 400 de cada mes, con las que salieron y
+siguen cotizando); sin el, todo lo que haya en ``cache/bars`` (sesgo de supervivencia).
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pandas as pd
 import yaml
+
+if TYPE_CHECKING:
+    from swing.services.universo_historico import HistoricalUniverse
 
 _EXCLUDED = {"SPY", "QQQ", "SOXX", "GLD", "IAU"}
 _MY_OTHERS = ("GROY", "MELI", "GOOGL", "MUX", "NU", "DXCM")
@@ -38,7 +43,7 @@ def _row(label: str, ret: pd.Series) -> str:
     return f"| {label} | {dd:.1f} | {dd60:.1f} | {worst20:.1f} | {d22} |"
 
 
-def run(bars_dir: Path, factors_path: Path) -> str:
+def run(bars_dir: Path, factors_path: Path, universe: HistoricalUniverse | None = None) -> str:
     """Informe Markdown con las peores caidas por canasta."""
     cfg = yaml.safe_load(factors_path.read_text(encoding="utf-8"))
     factor = [str(t) for t in cfg["factors"]["ia_ampliada"]["tickers"]]
@@ -54,10 +59,17 @@ def run(bars_dir: Path, factors_path: Path) -> str:
         if series is not None and series.count() > 400:
             prices[name] = series.reindex(spy.index)
     ret = pd.DataFrame(prices).pct_change(fill_method=None)
-    others = [t for t in ret.columns if t not in factor]
+    if universe is not None:
+        others = [t for t in universe.tickers if t in ret.columns and t not in factor]
+        member = pd.DataFrame(universe.mask(ret.index, others), index=ret.index, columns=others)
+        rest = ret[others].where(member)
+        rest_label = "Resto (miembros S&P 500/400 de cada mes)"
+    else:
+        others = [t for t in ret.columns if t not in factor]
+        rest, rest_label = ret, "Resto del cache (sesgo de supervivencia)"
     baskets = {
         "Factor IA (igual ponderado)": _basket(ret, factor),
-        "Resto del S&P 500": _basket(ret, others),
+        rest_label: _basket(rest, others),
         "SPY": spy.pct_change().fillna(0.0),
     }
     lines = [

@@ -100,11 +100,41 @@ _SUFFIXES = re.compile(
 )
 
 
-def company_query(ticker: str, name: str | None) -> str:
-    """Consulta: el nombre corto de la empresa entre comillas y el ticker (evita homonimos)."""
+def short_name(name: str | None) -> str:
+    """Nombre de la empresa sin sufijos societarios (``NVIDIA Corporation`` -> ``NVIDIA``)."""
     clean = (name or "").strip()
     for _ in range(3):
         clean = _SUFFIXES.sub("", clean).strip(" ,.")
+    return clean
+
+
+#: Primeras palabras demasiado comunes para identificar a una empresa por si solas.
+_GENERIC_WORDS = frozenset(
+    {"the", "first", "american", "general", "united", "national", "international", "global", "new", "advanced"}
+)
+
+
+def mentions(title: str, ticker: str, name: str | None) -> bool:
+    """El titular nombra a la empresa: su nombre corto, su primera palabra distintiva o el ticker (en mayusculas).
+
+    Google News devuelve tambien notas de mercado o de otra empresa que solo citan el nombre en el cuerpo;
+    sin la empresa en el titulo no sirven para juzgar la posicion.
+    """
+    lowered = title.lower()
+    clean = short_name(name)
+    if clean and clean.lower() in lowered:
+        return True
+    words = [w for w in re.split(r"[^A-Za-z0-9&']+", clean) if w]
+    if words and len(words[0]) >= 3 and words[0].lower() not in _GENERIC_WORDS:
+        if re.search(rf"(?<![a-z0-9]){re.escape(words[0].lower())}(?![a-z0-9])", lowered):
+            return True
+    symbol = ticker.split(".")[0].upper()
+    return bool(re.search(rf"(?<![A-Za-z0-9]){re.escape(symbol)}(?![A-Za-z0-9])", title))
+
+
+def company_query(ticker: str, name: str | None) -> str:
+    """Consulta: el nombre corto de la empresa entre comillas y el ticker (evita homonimos)."""
+    clean = short_name(name)
     if clean and clean.upper() != ticker.upper():
         return f'"{clean}" OR "{ticker} stock"'
     return f'"{ticker} stock" OR "{ticker} shares"'
@@ -141,12 +171,23 @@ def _key(title: str) -> str:
     return re.sub(r"[^a-z0-9 ]", "", title.lower())[:70]
 
 
-def select(headlines: Sequence[Headline], *, limit: int, since: dt.datetime | None = None) -> list[Headline]:
-    """Los ``limit`` titulares utiles: sin relleno ni duplicados; primero los materiales y los medios preferidos."""
+def select(
+    headlines: Sequence[Headline],
+    *,
+    limit: int,
+    since: dt.datetime | None = None,
+    about: tuple[str, str | None] | None = None,
+) -> list[Headline]:
+    """Los ``limit`` titulares utiles: sin relleno ni duplicados; primero los materiales y los medios preferidos.
+
+    Con ``about=(ticker, nombre)`` se descartan los titulares que no nombran a la empresa (ver ``mentions``).
+    """
     seen: set[str] = set()
     kept: list[Headline] = []
     for item in headlines:
         if _NOISE.search(item.title):
+            continue
+        if about is not None and not mentions(item.title, *about):
             continue
         if since is not None and item.published is not None and item.published < since:
             continue

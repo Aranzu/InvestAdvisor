@@ -8,7 +8,7 @@ start_date: 2026-11-16
 # R1 / R2: riesgo por posicion y stop duro = min(tope %, mult x ATR%) bajo el ancla.
 # El multiplicador es 5 (antes 3): el backtest de salidas (`swing backtest-exits`, ~63.000 entradas del S&P 500,
 # 2009-2026) mostro que dar holgura al stop y al Chandelier sube los aciertos de 38 % a 57 % con el mismo retorno
-# medio que el stop de 3 x ATR; el costo es una cola mas pesada y posiciones nuevas mas chicas (peso = 2 % / stop).
+# medio que el stop de 3 x ATR; el costo es una cola mas pesada y posiciones nuevas mas chicas (peso = 1 % de riesgo / distancia al stop).
 risk_per_position_pct: 1
 hard_stop_max_pct: 30
 hard_stop_atr_mult: 5
@@ -55,8 +55,8 @@ reduce_positions_pct: {AMAT: 100, SPCX: 100, SNDK: 100, MUX: 100}
 # Opcion B: AMD, NVDA y GROY se llevan a 8 % del patrimonio con la escalera, aunque hoy no excedan el maximo de 10 % (evita que la
 # escalera aparezca y desaparezca cuando el peso oscila alrededor del 10 %).
 reduce_to_weight_pct: {AMD: 8, NVDA: 8, GROY: 8}
-# R6: caja objetivo, blanda (solo informa).
-cash_target_pct: 10
+# R6: caja objetivo, blanda (solo informa). 5 % desde el 2026-12-09: la renta fija corta del defensivo cumple el papel de caja.
+cash_target_pct: 5
 # R8: modo defensivo por caida del patrimonio ajustada por aportes.
 defensive_drawdown_pct: 15
 # Alarma desde la entrada: obliga a re-evaluar la tesis dentro de N sesiones.
@@ -100,7 +100,7 @@ correlation_sessions: 60
 # de las peores caidas historicas (`swing validar`, docs/CALIBRACION_ESTRES.md): factor IA -50 % (2009+: -42,5 %,
 # 2022: -41,8 %, 2008: -61,7 %; lleva -39 % desde el 2026-10-06), resto de acciones -35 % (2009+: -38,6 %), ETF amplio -35 % (SPY 2009+: -34,1 %),
 # oro -20 % y renta fija corta -3 % (supuestos: no hay datos en el cache). Sobre el tope: sin compras en el satelite y los aportes
-# van al defensivo y al nucleo; no hay ventas forzadas. Con nucleo 35 + satelite 30 + defensivo 20 + caja 10-15, el estres da ~28 %.
+# van al defensivo y al nucleo; no hay ventas forzadas. Con nucleo 60 + satelite 10 + defensivo 25 + caja 5, el estres da ~28 %.
 max_stress_loss_pct: 30
 stress_factor_shock_pct: 50
 stress_other_shock_pct: 35
@@ -120,13 +120,19 @@ core_tickers: [CSPX.UK, VUSA.UK, SPXS.UK, P500.DE]
 gold_tickers: [EGLN.UK, SGLD.UK, GBSE.IT, GLDM]
 bond_tickers: [IB01.UK, CBU0.UK, AGGU.UK, DTLA.UK]
 # Objetivos de asignacion (% del patrimonio). Se alcanzan con los aportes, sin vender el satelite.
-core_target_pct: 35
+# Reforma del 2026-12-09 (docs/BACKTEST_CARTERA.md, universo historico 2007-2026 con 2008, costos y dividendos): el satelite por
+# momentum rindio 3,5 % anual contra 10,2 % del SPY; 35/30/35 dio 6,3 % con -30 % de caida y 55 SPY / 45 defensivo 7,7 % con -34 %.
+# El nucleo lleva el retorno: nucleo 60, defensivo 25, satelite <= 10, caja ~5. Antes: nucleo 35, defensivo 20, satelite ~30.
+core_target_pct: 60
+# Tope del satelite (acciones individuales): sobre el no hay compras de acciones (el bolsillo libre sigue para ideas puntuales) y el
+# aporte va al nucleo y al defensivo. No obliga a vender: las posiciones salen por stop o tesis rota y no se reemplazan.
+satellite_max_pct: 10
 # Bolsillo libre: compras fuera de las reglas (sin screen o con bloqueos) hasta este % del patrimonio acumulado no se marcan como
 # desvio, siempre con stop definido antes y 24 horas de espera. Las compras del nucleo y del defensivo nunca son desvio.
 free_pocket_pct: 3
 # Aporte mensual regular (CLP): el motor estima cuanto tarda la cartera en llegar a su estructura (stats y review).
 monthly_contribution_clp: 1500000
-defensive_target_pct: 20
+defensive_target_pct: 25
 
 # Regimen de mercado: con SPY bajo su SMA200 las compras nuevas siguen permitidas pero con la mitad del riesgo
 # (`block` = frenar toda compra, como hasta el 2026-11-20). El backtest de cartera (`swing validar`)

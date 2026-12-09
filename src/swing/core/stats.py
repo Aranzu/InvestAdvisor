@@ -898,7 +898,9 @@ def v11_panel_lines(v11: Mapping[str, object]) -> list[str]:
     if alloc and (alloc.get("core_target_pct") is not None or alloc.get("defensive_target_pct") is not None):
         lines.append(
             f"- Asignacion: nucleo {_format('pct', alloc.get('core_pct'))} (objetivo {_format('pct', alloc.get('core_target_pct'))}), "
-            f"satelite {_format('pct', alloc.get('satellite_pct'))}, defensivo {_format('pct', alloc.get('defensive_pct'))} "
+            f"satelite {_format('pct', alloc.get('satellite_pct'))}"
+            + (f" (tope {_format('pct', alloc.get('satellite_max_pct'))})" if alloc.get("satellite_max_pct") is not None else "")
+            + f", defensivo {_format('pct', alloc.get('defensive_pct'))} "
             f"(objetivo {_format('pct', alloc.get('defensive_target_pct'))}), caja {_format('pct', alloc.get('cash_pct'))}."
         )
     from swing.core.v11 import convergence_line  # import local: v11 no depende de stats
@@ -957,6 +959,33 @@ def _revision_cell(fields: Mapping[str, object], key: str, suppressed_key: str) 
     return _format("pct_signed", fields.get(key))
 
 
+def performance_lines(report: StatsReport) -> list[str]:
+    """Rentabilidad real de la cuenta (valor cuota, neta de aportes) contra el SPY con dividendos, ambos en CLP."""
+    risk = _mapping(_mapping(report.compliance).get("risk")) if report.compliance else {}
+    rows = [row for row in _list(risk.get("performance")) if isinstance(row, Mapping)]
+    if not rows:
+        return []
+    lines = [
+        "| Periodo | Tu cartera (valor cuota) | SPY en CLP | Diferencia |",
+        "|---|---:|---:|---:|",
+    ]
+    for row in rows:
+        lines.append(
+            f"| {row.get('label')} ({row.get('since')} a {row.get('until')}) | "
+            f"{_format('pct_signed', row.get('portfolio_pct'))} | {_format('pct_signed', row.get('benchmark_pct'))} | "
+            f"{_format('pct_signed', row.get('excess_pct'))} |"
+        )
+    dividends = all(row.get("dividends") for row in rows)
+    lines += [
+        "",
+        "_Valor cuota: rentabilidad ponderada por tiempo, sin contar los aportes como ganancia. SPY "
+        + ("con dividendos reinvertidos" if dividends else "sin dividendos (no se pudieron bajar)")
+        + ", convertido a CLP con el dolar de cada dia. Periodos cortos dicen poco._",
+        "",
+    ]
+    return lines
+
+
 def _panel_section(report: StatsReport) -> list[str]:
     """Panel v11 (stop duro, pesos, alarmas) y metricas de riesgo de la cartera."""
     data = report.compliance
@@ -980,6 +1009,9 @@ def _panel_section(report: StatsReport) -> list[str]:
     if extras:
         lines.extend(extras)
         lines.append("")
+    performance = performance_lines(report)
+    if performance:
+        lines += ["### Rentabilidad real vs SPY", "", *performance]
     return lines
 
 
@@ -1629,7 +1661,10 @@ def render_stats_summary(report: StatsReport) -> str:
     """
     data = report.compliance
     summary = _mapping(data.get("summary")) if data else {}
-    cash = _format("pct", summary.get("cash_pct"))
+    cash_pct = summary.get("cash_pct")
+    if cash_pct is None and report.equity_clp > 0.0:
+        cash_pct = report.cash_clp / report.equity_clp * 100.0  # el panel v11 la calcula igual
+    cash = _format("pct", cash_pct)
     lines = [
         f"# Resumen del stats - cuenta {report.account}",
         "",
@@ -1638,6 +1673,9 @@ def render_stats_summary(report: StatsReport) -> str:
         "",
     ]
     lines.extend(v11_panel_lines(_mapping(data.get("v11"))) if data else [])
+    performance = performance_lines(report)
+    if performance:
+        lines += ["## Rentabilidad real vs SPY", "", *performance]
     windows = [
         ("<= 5 sesiones", summary.get("earnings_5")),
         ("<= 10 sesiones", summary.get("earnings_10")),

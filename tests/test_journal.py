@@ -53,3 +53,22 @@ def test_ida_y_vuelta_a_disco(tmp_path: Path) -> None:
     save_journal(path, entries)
     assert load_journal(path) == entries
     assert load_journal(tmp_path / "no_existe.jsonl") == []
+
+
+def test_diario_agrupado_contra_spy() -> None:
+    import datetime as dt
+
+    from swing.core import journal
+
+    entries = [
+        {"date": "2026-11-02", "ticker": "AAA", "price": 100.0, "hard_stop": 80.0, "order": None},
+        {"date": "2026-11-02", "ticker": "BBB", "price": 100.0, "hard_stop": 95.0, "order": "R10"},
+    ]
+    spy = {dt.date(2026, 11, 2): 500.0, dt.date(2026, 11, 20): 510.0}
+    items = journal.outcomes(entries, {"AAA": 110.0, "BBB": 90.0}, dt.date(2026, 11, 20), benchmark=spy)
+    assert [round(i["spy_pct"], 6) for i in items] == [2.0, 2.0]
+    lines = journal.summary_lines(items)
+    assert lines[0].startswith("**Total:** 2 fotos, retorno medio +0.0 %, vs SPY -2.0 pp (le gana en 50 %)")
+    assert "1 bajo el stop" in lines[0]
+    assert any(line.startswith("**Con orden del motor:** 1 fotos") for line in lines)
+    assert any(line.startswith("AAA:") and "(SPY +2.0 %)" in line for line in lines)

@@ -66,6 +66,9 @@ class Fundamentals:
     # V1: deterioro de tesis con los ultimos dos trimestres reportados.
     fcf_last_q: float | None = None
     fcf_prior_q: float | None = None
+    cfo_last_q: float | None = None
+    cfo_prior_q: float | None = None
+    """Flujo operativo de los dos ultimos trimestres (separa el FCF negativo por inversion del de perdida de caja)."""
     fcf_ttm: float | None = None
     """Flujo de caja libre de los ultimos 12 meses (suma de 4 trimestres)."""
     currency: str | None = None

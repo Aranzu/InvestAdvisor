@@ -20,6 +20,13 @@ de metodos conocidos, no un sistema derivado de una sola fuente. Los parametros 
 - Factor IA: se quiere **reducir sin forzar cierres** en mal momento. La diversificacion se hace con los
   **aportes** (R12), los bloqueos de compra y recortes oportunistas opcionales, no vendiendo posiciones en perdida.
 - Revision diaria de alarmas tras el cierre; entre alarmas no se opera.
+- **Estructura (decision del 2026-12-09):** nucleo (ETF S&P 500) 60 %, defensivo (oro y renta fija) 25 %, satelite (acciones) **<= 10 %**,
+  caja ~5 %. Motivo: el backtest sin sesgo de supervivencia (`docs/BACKTEST_CARTERA.md`) mostro que el satelite por momentum rinde
+  3,5 % anual contra 10,2 % del SPY y solo baja la caida; 35/30/35 dio 6,3 % con -30 % de caida y 55 SPY / 45 defensivo 7,7 % con
+  -34 %. El nucleo lleva el retorno. El satelite baja **sin ventas forzadas**: sin compras de acciones mientras este sobre su tope, las
+  posiciones salen por stop o tesis rota y no se reemplazan, y los aportes van al nucleo y al defensivo. El filtro de tendencia sobre
+  el nucleo (a caja con SPY bajo su SMA200 a fin de mes: 8,5 % anual y -28 % de caida en el backtest) **no se adopto**: queda como
+  opcion, pendiente de su efecto tributario y de las salidas falsas.
 
 ## Capa 1. Riesgo de cuenta (rigida)
 | Id | Regla | Valor |
@@ -30,13 +37,14 @@ de metodos conocidos, no un sistema derivado de una sola fuente. Los parametros 
 | R4 | Peso al abrir | riesgo / distancia al stop, maximo 8 % (3,3 % con stop de 30 %); la mitad del riesgo si SPY esta bajo su SMA200 |
 | R4b | Peso maximo en mantencion | 10 %. **No es orden**: el review sugiere **recortes oportunistas** semanales, sin plazo (ver abajo) |
 | R5 | Numero de posiciones | <= 12 (sobre el tope: sin posiciones nuevas) |
-| R6 | Caja objetivo | 10 %, **blanda**: solo informa |
+| R6 | Caja objetivo | 5 %, **blanda**: solo informa (la renta fija corta del defensivo hace de caja) |
 | R7 | Tema o sector | <= 25 %: bloquea compras en ese tema, sin ventas |
 | R8 | Caida del patrimonio >= 15 % desde su maximo (ajustado por aportes) | modo defensivo: sin compras (no esta en el backtest de cartera) |
 | R9 | No promediar a la baja | anadir bajo la entrada media exige re-evaluar la tesis (el panel lo avisa) |
 | R10 | Stop duro tocado (cierre bajo el stop) | vender 100 % la sesion siguiente, sin excepcion por tesis |
 | R11 | Re-entrada tras un stop | no antes de 10 sesiones (`screen` lo aplica); ademas SMA50 recuperada y RS 3M > 0 |
-| R12 | Destino del aporte mensual | con un bloqueo general (estres, modo defensivo) o SPY bajo SMA200: 100 % a caja. Si no: 50 % a caja mientras este bajo su objetivo y el resto a posiciones **fuera del factor IA**, en estado OK y con cupo (peso < peso maximo al abrir), las de mas cupo primero |
+| R12 | Destino del aporte mensual | con nucleo o defensivo bajo su objetivo: 50 % a caja mientras este bajo su objetivo y el resto primero al **defensivo** y luego al **nucleo**. Sin objetivos pendientes: con un bloqueo general, a caja; con el satelite en su tope, al nucleo; si no, a posiciones **fuera del factor IA** en OK y con cupo |
+| R14 | Tope del satelite (acciones individuales, % del patrimonio) | <= 10 %: sobre el tope no hay compras de acciones (salvo el bolsillo libre de 3 %); **no obliga a vender** |
 | R13 | (retirada) Riesgo agregado del factor IA: lo cubre el presupuesto de estres de R3 | solo informa |
 
 Base de pesos: patrimonio (equity XTB, incluye caja). **Ancla** del stop: la entrada; para las posiciones
@@ -114,8 +122,10 @@ previas a v11, el precio de la primera sesion v11 (se fija una sola vez y el sto
 - **Seguimiento:** cada corrida con red guarda el top en `state/diario_screen.jsonl`; el informe muestra su retorno a 20 y 60
   sesiones contra el SPY (precio, sin dividendos). Es la forma de decidir con datos si el ranking sirve.
 - **Mercado:** SPY bajo su SMA200 ya **no bloquea** las compras: entran con la mitad del riesgo (`regime_mode: scale`). El
-  backtest de cartera mostro que bloquear no ayuda al satelite (-3 puntos de retorno anual sin menor caida maxima) y
-  que comprar a medio riesgo mejora el peor ano de 12 meses; la prueba no incluye 2008 y tiene sesgo de supervivencia.
+  primer backtest de cartera (universo de hoy, sin 2008) mostro que bloquear costaba retorno sin bajar la caida. El backtest
+  sin sesgo de supervivencia (2026-12-06, 2007-2026 con 2008, costos y dividendos; `docs/BACKTEST_CARTERA.md`) lo contradice:
+  bloquear o reducir a la mitad bajo la SMA200 da **mas** retorno (5,2-5,5 % contra 3,5 %) y **menos** caida (-25 % / -23 % contra
+  -30 %). La regla vigente (medio riesgo) no se ha cambiado: es decision del usuario.
 - Cada candidata lleva tesis en 2 lineas y que la invalida (la escribe Claude Code), **entrada sugerida** (orden limite a un retroceso de 1 x ATR bajo el cierre,
   sin bajar de la SMA50 si esta bajo el cierre; el screen puntua valoracion, extension y potencial, no el momento de entrada), stop duro, tamano y
   earnings (sin reporte en <= 5 sesiones).
@@ -125,7 +135,9 @@ Mientras el estres, el factor IA o el peso esten sobre su tope, el review sugier
 `opportunistic_trim_monthly_pct` (2 %) del valor del satelite, **solo de posiciones que cierran sobre su SMA20** (rebote) y sin el
 stop tocado. Prioridad: sobrepeso (un tercio del exceso hasta 8 %) y luego los miembros del factor IA si este supera su tope (hasta
 10 % de la posicion), de mayor a menor peso. Es sugerencia: no se acumula y nunca se pide en una caida. Con aportes de 1,5 M CLP al mes,
-lleva la cartera a su estructura objetivo en ~16-18 meses en vez de ~3 anos (`docs/CALIBRACION_ESTRES.md`).
+llevaba la cartera a la estructura anterior (35/30/20) en ~16-18 meses. Con la estructura del 2026-12-09 (nucleo 60, defensivo 25,
+satelite <= 10) y un satelite de ~92 %, solo con aportes los objetivos tardan mas de 10 anos; con los recortes oportunistas, ~3 anos
+(el review muestra la convergencia).
 
 **Escalera opcional de ordenes limite (cubre un rebote violento):** para cada posicion sobre su peso maximo el review propone repartir el
 **exceso** (no la posicion) en tres ordenes limite. Por defecto van **ancladas a tu precio de entrada media hacia arriba** (+5 %, +10 % y +15 %, `trim_ladder_anchor: entry`),
@@ -174,7 +186,9 @@ para que las ordenes no aparezcan y desaparezcan mientras el peso oscila.
   (+4,3 % contra +4,1 %, diferencia no significativa) pero suben los aciertos de 38 % a 57 % y la mediana de -4,5 % a
   +2,5 %; se repite en las cuatro epocas. El costo es una cola mas pesada (peor 5 %: -15,2 % contra -11,9 %; perdidas
   de mas de 20 %: 1,5 % contra 0,5 %). La escalera anterior (break-even a +0,5R, asegurar 50 %, Chandelier de 3 x ATR)
-  fue la peor variante probada. **Sigue sin validarse la seleccion** y el universo tiene sesgo de supervivencia.
+  fue la peor variante probada. Repetido el 2026-12-06 con el universo historico (miembros de cada mes, 2006-2026, 87.575
+  entradas): la adoptada rinde +2,6 % por operacion contra +0,7 % de la escalera anterior (IC sin cero) y baja las perdidas de mas de
+  20 % de 9,2 % (sin stop) a 2,1 %; mantener sin stop rinde mas en promedio (+4,8 %). **Sigue sin validarse la seleccion.**
 - **Alarma a -20 % desde la entrada:** re-evaluacion obligatoria de la tesis en 5 sesiones, con un **veredicto escrito** (tesis, que la invalida y
   fuente) en `state/analisis_cierre.md`; el review marca la alarma VENCIDA si pasan las 5 sesiones. Si la calidad falla
   (F-Score < 5, FCF negativo dos trimestres, guia rebajada o evento material) se sale; si no, se mantiene hasta el
@@ -235,7 +249,9 @@ para que las ordenes no aparezcan y desaparezcan mientras el peso oscila.
 - **Backtest de la seleccion (`swing validar --seleccion`):** rebalanceo mensual 2012-hoy con el mismo codigo del screen y
   fundamentales historicos de la SEC (XBRL, cada ejercicio usado 90 dias despues de su cierre; capitalizacion con acciones de
   portada y splits detectados). Compara el top contra "pasan las puertas", el universo y el SPY con IC bootstrap. Limites:
-  sesgo de supervivencia (S&P 500 de hoy), reexpresiones posteriores, sin consenso historico de analistas ni blackout de earnings.
+  sesgo de supervivencia residual (universo historico comun: miembros de cada mes y las que salieron y siguen cotizando),
+  reexpresiones posteriores, sin consenso historico de analistas ni blackout de earnings. Corrida 2008-2026 (2026-12-06): top +7,8 %
+  anual contra 9,9 % del SPY; exceso -0,1 %/mes, IC [-0,5 %; +0,3 %]; el orden del score no agrega nada sobre las puertas.
 
 ## Operacion con el motor
 - **Un solo disparador:** el usuario escribe `review` a Claude Code (skill `revision-cierre`). Corre `swing stats`,
@@ -256,22 +272,22 @@ para que las ordenes no aparezcan y desaparezcan mientras el peso oscila.
 | Sorpresa de utilidades (SUE) | Bernard y Thomas (1989) | Academica; ~0 en el laboratorio propio |
 | Stop por ATR y tope de perdida | Turtle, O'Neil | Convencion |
 | Tamano por riesgo fijo; riesgo abierto total | Turtle, Van Tharp, Elder | Estandar de riesgo |
-| Break-even y trailing Chandelier | LeBeau; practica de swing | Convencion |
+| Trailing Chandelier (5 x ATR desde +1R, sin break-even) | LeBeau; practica de swing | Convencion; medido en `swing backtest-exits` |
 
-**Lo que NO es una fuente de ventaja:** los parametros (30 %, 2 %, +1R, F-Score 7) son convenciones, el unico
-arbitro es un backtest que **no se ha corrido**, y la salida con break-even sube el porcentaje de aciertos por
-construccion sin crear expectativa. No hay evidencia propia de que la estrategia funcione.
+**Lo que NO es una fuente de ventaja:** los parametros (30 %, 1 %, +1R, F-Score 7) son convenciones. Los backtests sin sesgo de
+supervivencia (2026-12-06; `swing validar`, `backtest-exits` y `validar --seleccion`, universo historico comun 2006-2026, con 2008,
+costos de XTB y dividendos) dicen: el satelite por momentum rinde 3,5 % anual contra 10,2 % del SPY (pierde en los cuatro tramos de
+cinco anos) y solo baja la caida (-30 % contra -55 %); la seleccion por F-Score y la por factores no le ganan al SPY; el stop y el
+Chandelier de 5 x ATR recortan la cola. **No hay evidencia propia de que el satelite agregue retorno**: su papel medido es controlar
+el riesgo, y el nucleo (ETF) es lo que aporta el retorno del mercado.
 
 ## Pendientes
-0. **Nucleo y defensivo (ya en el motor):** objetivo 35 % de ETF amplio y 20 % de oro y renta fija (`core_tickers`, `gold_tickers`,
+0. **Nucleo y defensivo (ya en el motor):** objetivo 60 % de ETF amplio y 25 % de oro y renta fija (`core_tickers`, `gold_tickers`,
    `bond_tickers` en `config/v11.yaml`; sin stop ni peso maximo). Pendiente: comprar los instrumentos y verificar su ticker exacto y su
    moneda en XTB, y la cobertura de USD/CLP. La letra corta existe en XTB: iShares $ Treasury Bond 0-1yr (IB01.UK).
-1. Backtest con puerta de validacion (expectativa neta, intervalo de confianza, profit factor, SQN). **Hecho el de salidas**
-   (`swing backtest-exits`, ~63.000 entradas pareadas del S&P 500, 2009-2026; ver el ultimo `output/backtest_salidas_*.md`).
-   Hecho tambien el de **cartera** (`swing validar`, ver `docs/BACKTEST_CARTERA.md`): sin F-Score ni 2008. La seleccion con
-   fundamentales historicos de la SEC corre con `swing validar --seleccion` (2026-12-06; con sesgo de supervivencia). Originalmente: primero el de
-   **salidas** (ya hecho; falta la seleccion): solo necesita precios; la seleccion requiere
-   fundamentales con fecha original (sin sesgo de anticipacion).
-2. Comparar el diario contra un benchmark en CLP (SPY o ACWI convertidos al USD/CLP del dia).
+1. **Hecho (2026-12-06):** backtests de salidas, cartera y seleccion sobre un universo historico comun (2006-2026, con 2008),
+   costos de XTB y dividendos. Pendiente de **decision del usuario**: con esos resultados, revisar el peso del satelite frente al
+   nucleo y el modo de regimen (bloquear rinde mejor que medio riesgo en el backtest). `swing validar --actualizar` una vez al mes.
+2. **Hecho:** el diario (Anexo C) y la rentabilidad real (valor cuota) se comparan contra el SPY con dividendos en CLP.
 3. Confirmar el escalon del factor IA y la pertenencia de SPCX, SNPS y CDNS.
 4. Evaluar el diario de decisiones tras unos meses de datos.
