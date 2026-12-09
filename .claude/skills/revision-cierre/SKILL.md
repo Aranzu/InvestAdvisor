@@ -141,10 +141,10 @@ Solo lo que no existe o no se pudo abrir tras intentarlo (di qué intentaste).
 ## 5b. Núcleo, defensivo y recortes (parte del review)
 - Las compras de ETF del núcleo, oro y renta fija (`core_tickers`, `gold_tickers`, `bond_tickers`) nunca son desvío. Si el usuario compra
   un ETF cuyo ticker no está en `config/v11.yaml`, avísale que lo agregue (o agrégalo tú) para que cuente en la asignación.
-- **R15 (desde 2026-12-09): reducción del satélite en 3 tramos mensuales.** El review imprime el tramo del mes ("Reduccion del satelite
+- **R15 (desde 2026-12-09): reducción del satélite a 25 % en 6 tramos mensuales (dic-2026 a may-2027), luego a 10 % solo con aportes.** El review imprime el tramo del mes ("Reduccion del satelite
   (R15)") con ticker, acciones, monto y peso antes/después. Preséntalo como REGLA: se vende en el mes, sin esperar rebotes. Si ya se
   vendió, el review dice "tramo del mes cumplido". Mientras rige no hay recortes oportunistas ni escalera; avisa si quedan órdenes
-  límite viejas en XTB para cancelarlas. Qué posiciones dejar al final (satélite ~10 %) es JUICIO del usuario.
+  límite viejas en XTB para cancelarlas. Qué posiciones dejar al final (satélite ~25 %) es JUICIO del usuario.
 - Las compras fuera de las reglas caben en el bolsillo libre (3 % del patrimonio) sólo con stop definido antes y 24 horas de espera.
 
 ## 6. Compras (solo si el usuario las pide o hay caja y cupo)

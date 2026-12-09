@@ -10,7 +10,7 @@ de metodos conocidos, no un sistema derivado de una sola fuente. Los parametros 
 - El codigo calcula y senala; **Claude Code valida** (tesis, fuentes primarias, noticias) y el usuario decide.
   No se usa ninguna API de IA externa.
 - Solo hay **una** clase de orden del motor: **R10** (stop duro tocado). Ademas, desde el 2026-12-09 rige **R15**: el satelite baja a
-  su tope de 10 % en **3 tramos mensuales** (venta del tramo del mes, sin esperar rebotes). Lo demas es aviso, sugerencia o bloqueo de
+  25 % en **6 tramos mensuales** (venta del tramo del mes, sin esperar rebotes) y de ahi a su tope de 10 % solo con aportes y stops. Lo demas es aviso, sugerencia o bloqueo de
   compras. Se vende por stop, por el tramo de R15 o por tesis rota con evidencia primaria (juicio, con su argumento contrario).
 
 ## Decisiones del usuario
@@ -18,13 +18,13 @@ de metodos conocidos, no un sistema derivado de una sola fuente. Los parametros 
 - **Sin horizonte ni fecha de liquidacion** (decision del 2026-11-20): la estrategia no tiene plazo y no hay prisa
   por vender.
 - Factor IA: hasta el 2026-12-08 se queria **reducir sin forzar cierres** en mal momento. **Decision del 2026-12-09:** se reduce el
-  satelite en 3 tramos mensuales (R15), tambien con posiciones en perdida: el backtest de transicion (`docs/BACKTEST_CARTERA.md`) mostro
+  satelite a 25 % en 6 tramos mensuales (R15), tambien con posiciones en perdida: el backtest de transicion (`docs/BACKTEST_CARTERA.md`) mostro
   el mismo retorno que no vender, con menos caida y sin la cola mala; la regla anterior (2 %/mes en rebotes) equivalia a no hacer nada.
 - Revision diaria de alarmas tras el cierre; entre alarmas no se opera.
 - **Estructura (decision del 2026-12-09):** nucleo (ETF S&P 500) 60 %, defensivo (oro y renta fija) 25 %, satelite (acciones) **<= 10 %**,
   caja ~5 %. Motivo: el backtest sin sesgo de supervivencia (`docs/BACKTEST_CARTERA.md`) mostro que el satelite por momentum rinde
   3,5 % anual contra 10,2 % del SPY y solo baja la caida; 35/30/35 dio 6,3 % con -30 % de caida y 55 SPY / 45 defensivo 7,7 % con
-  -34 %. El nucleo lleva el retorno. El satelite baja con **R15** (3 tramos mensuales desde el 2026-12-09), sin compras de acciones mientras este sobre su tope;
+  -34 %. El nucleo lleva el retorno. El satelite baja con **R15** (a 25 % en 6 tramos mensuales desde diciembre de 2026, luego con aportes), sin compras de acciones mientras este sobre su tope;
   las posiciones que salen no se reemplazan y los aportes van al nucleo y al defensivo. El filtro de tendencia sobre
   el nucleo (a caja con SPY bajo su SMA200 a fin de mes: 8,5 % anual y -28 % de caida en el backtest) **no se adopto**: queda como
   opcion, pendiente de su efecto tributario y de las salidas falsas.
@@ -46,7 +46,7 @@ de metodos conocidos, no un sistema derivado de una sola fuente. Los parametros 
 | R11 | Re-entrada tras un stop | no antes de 10 sesiones (`screen` lo aplica); ademas SMA50 recuperada y RS 3M > 0 |
 | R12 | Destino del aporte mensual | con nucleo o defensivo bajo su objetivo: 50 % a caja mientras este bajo su objetivo (0 % mientras rige R15) y el resto primero al **defensivo** y luego al **nucleo**. Sin objetivos pendientes: con un bloqueo general, a caja; con el satelite en su tope, al nucleo; si no, a posiciones **fuera del factor IA** en OK y con cupo |
 | R14 | Tope del satelite (acciones individuales, % del patrimonio) | <= 10 %: sobre el tope no hay compras de acciones (salvo el bolsillo libre de 3 %) |
-| R15 | Reduccion del satelite (desde 2026-12-09) | de 99 % a 10 % en 3 tramos mensuales (meta: diciembre 69,3 %, enero 39,7 %, febrero 10 %). Cada mes se vende lo que exceda la meta del mes: primero las ventas completas elegidas (`reduce_positions_pct`), luego se recorta desde la posicion de mayor peso. Sin esperar rebotes. Mientras rige reemplaza al recorte oportunista y a la escalera, y el aporte va entero al nucleo y al defensivo (la caja se completa con lo vendido) |
+| R15 | Reduccion del satelite (desde 2026-12-09) | de 99 % a 25 % en 6 tramos mensuales (metas: dic 86,7 %, ene 74,3 %, feb 62,0 %, mar 49,7 %, abr 37,3 %, may-2027 25 %; luego a 10 % solo con aportes y stops). Cada mes se vende lo que exceda la meta del mes: primero las ventas completas elegidas (`reduce_positions_pct`), luego se recorta desde la posicion de mayor peso. Sin esperar rebotes. Mientras rige reemplaza al recorte oportunista y a la escalera, y el aporte va entero al nucleo y al defensivo (la caja se completa con lo vendido) |
 | R13 | (retirada) Riesgo agregado del factor IA: lo cubre el presupuesto de estres de R3 | solo informa |
 
 Base de pesos: patrimonio (equity XTB, incluye caja). **Ancla** del stop: la entrada; para las posiciones
@@ -132,13 +132,15 @@ previas a v11, el precio de la primera sesion v11 (se fija una sola vez y el sto
   sin bajar de la SMA50 si esta bajo el cierre; el screen puntua valoracion, extension y potencial, no el momento de entrada), stop duro, tamano y
   earnings (sin reporte en <= 5 sesiones).
 
-### Reduccion del satelite en 3 tramos (R15, desde 2026-12-09)
-Cada mes el review calcula la meta del satelite (`satellite_reduction` en `config/v11.yaml`: desde 99 % hasta el tope de 10 % en 3 tramos) y
+### Reduccion del satelite en 6 tramos (R15, desde 2026-12-09)
+Cada mes el review calcula la meta del satelite (`satellite_reduction` en `config/v11.yaml`: desde 99 % hasta 25 % en 6 tramos) y
 pide vender lo que la exceda, en este orden: AMAT, SPCX, SNDK y MUX completas (`reduce_positions_pct`), y luego un recorte desde la posicion de
-mayor peso hacia abajo hasta que todas queden en el mismo peso maximo. Es idempotente: si ya vendiste el tramo, no pide mas ese mes. Al
-llegar a la meta final el satelite queda en ~10 % del patrimonio; cuales posiciones cerrar completas y cuales dejar es JUICIO del usuario.
-Evidencia (`swing validar`, 203 inicios 2007-2023): mismo retorno que no vender, 3-4 puntos menos de caida mediana y el peor 10 % de patrimonio
-de -5 % a -2 %. No predice el precio: si los semiconductores rebotan fuerte en estos meses, esperar habria rendido mas.
+mayor peso hacia abajo hasta que todas queden en el mismo peso maximo. Es idempotente: si ya vendiste el tramo, no pide mas ese mes. El
+tramo de diciembre son solo las ventas completas ya decididas (MUX, AMAT, SPCX y SNDK). En mayo de 2027 el satelite queda en ~25 % y la regla
+termina: vuelven el recorte oportunista y la escalera, y el resto lo hacen los aportes y los stops. Se eligio 6 tramos y 25 % (no 3 tramos y 10 %)
+por preferencia del usuario: sin prisa y sin perderse un rebote; cuales posiciones dejar es JUICIO del usuario.
+Evidencia (`swing validar`, 203 inicios 2007-2023): 6 tramos dan el mismo retorno que no vender, ~2 puntos menos de caida mediana y el peor
+10 % de patrimonio de -5 % a -3 % (la meta de 25 % no se probo aparte). No predice el precio: si los semiconductores rebotan fuerte en estos meses, esperar habria rendido mas.
 
 ### Recortes oportunistas (sin uso mientras rige R15)
 Mientras el estres, el factor IA o el peso esten sobre su tope, el review sugiere cada semana vender hasta un cuarto de
@@ -219,7 +221,7 @@ para que las ordenes no aparezcan y desaparezcan mientras el peso oscila.
 - Mapa (21 tickers): AMD, NVDA, AVGO, ASML, MU, SNDK, AMAT, TSM, ARM, MRVL, QCOM, INTC, KLAC, LRCX, SNPS, CDNS,
   ANET, VRT, SMCI, DELL y SPCX (`config/factors.yaml`). Semiconductores y equipos cuentan **dentro** del factor.
 - **Tope de 30 %** (antes escalonado 49 -> 44 -> 40 %), que solo bloquea compras en el factor: la cartera converge
-  con la reduccion del satelite en 3 tramos (R15) y los aportes.
+  con la reduccion del satelite en 6 tramos (R15) y los aportes.
 - **Estres (R3):** las posiciones del factor caen juntas (2026-11-05: MU y AMD -17 % en un dia; 2026-11-20: NVDA, AMD, AVGO y MU
   -12 a -14 %), asi que el riesgo por posicion subestima la perdida conjunta. Por eso el factor se mide con un golpe de
   -45 % (resto de acciones -30 %). Los golpes son supuestos a calibrar con las peores caidas por factor. Pendiente de

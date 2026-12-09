@@ -141,7 +141,10 @@ class V11SatelliteReduction(StrictModel):
 
     start: dt.date  # mes del primer tramo
     from_pct: float = Field(gt=0.0, le=100.0)  # peso del satelite al empezar (% del patrimonio)
-    tranches: int = Field(ge=1, le=24)  # meses hasta llegar al tope del satelite
+    tranches: int = Field(ge=1, le=24)  # meses hasta llegar a la meta final
+    # Meta final (% del patrimonio); ``None`` = el tope del satelite. Tras el ultimo tramo la regla termina: el satelite sigue
+    # bajando solo con aportes y stops (vuelven el recorte oportunista y la escalera).
+    to_pct: float | None = Field(default=None, ge=0.0, le=100.0)
 
 
 class V11Config(StrictModel):

@@ -642,9 +642,18 @@ def reduction_target(cfg: V11Config, today: dt.date) -> tuple[int, float] | None
     if red is None or cfg.satellite_max_pct is None or today < red.start:
         return None
     months = (today.year - red.start.year) * 12 + today.month - red.start.month
-    step = min(months + 1, red.tranches)
-    target = red.from_pct - (red.from_pct - cfg.satellite_max_pct) * step / red.tranches
-    return step, max(target, cfg.satellite_max_pct)
+    if months >= red.tranches:
+        return None  # regla terminada: el resto lo hacen los aportes y los stops
+    final = _reduction_final(cfg)
+    step = months + 1
+    target = red.from_pct - (red.from_pct - final) * step / red.tranches
+    return step, max(target, final)
+
+
+def _reduction_final(cfg: V11Config) -> float:
+    red = cfg.satellite_reduction
+    final = red.to_pct if red is not None and red.to_pct is not None else cfg.satellite_max_pct
+    return float(final if final is not None else 0.0)
 
 
 def _water_fill(weights: Sequence[float], need: float) -> float:
@@ -858,8 +867,11 @@ def convergence_plan(
         """Meta del satelite (% del patrimonio) en el mes ``month`` (1 = este mes) con la reduccion R15."""
         if reduction is None or red is None or cfg.satellite_max_pct is None:
             return None
-        step = min(reduction[0] + month - 1, red.tranches)
-        return max(red.from_pct - (red.from_pct - cfg.satellite_max_pct) * step / red.tranches, cfg.satellite_max_pct)
+        step = reduction[0] + month - 1
+        if step > red.tranches:
+            return None  # tras la regla: solo aportes
+        final = _reduction_final(cfg)
+        return max(red.from_pct - (red.from_pct - final) * step / red.tranches, final)
 
     def months(monthly_trim: float, tranches: bool = False) -> dict[str, int | None]:
         core, defensive, sat, total, other = core0, gold0 + bond0, sat0, equity_clp, other0
