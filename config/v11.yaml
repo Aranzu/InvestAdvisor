@@ -29,6 +29,15 @@ overweight_orders: false
 # mientras el estres, el factor IA o el peso esten sobre su tope: sobrepeso primero y luego los miembros del factor. Con aportes de
 # 1,5 M CLP al mes, ~2 % (~0,7 M) lleva la cartera a su estructura objetivo en ~16-18 meses (docs/CALIBRACION_ESTRES.md).
 opportunistic_trim_monthly_pct: 2
+# R15 (2026-12-09, `swing validar`, docs/BACKTEST_CARTERA.md "Transicion"): el satelite baja desde from_pct hasta su tope en `tranches`
+# tramos mensuales, sin esperar rebotes (meta de diciembre 69,3 %, enero 39,7 %, febrero 10 %). Orden: las ventas completas elegidas
+# (reduce_positions_pct) y luego se recorta desde la posicion de mayor peso. Mientras rige, reemplaza al recorte oportunista y a la
+# escalera de ordenes limite, y el aporte va entero al nucleo y al defensivo (la caja se completa con lo vendido). El backtest:
+# mismo retorno que no vender (mediana +-1 % a 36 meses) con 3-4 puntos menos de caida y sin la cola mala.
+satellite_reduction:
+  start: 2026-12-01  # mes del primer tramo (diciembre); el motor usa la fecha de los datos
+  from_pct: 99.0
+  tranches: 3
 # Escalera opcional de ordenes limite de venta que cubre un rebote violento sin esperar el cierre: el exceso de peso sobre el maximo
 # se reparte en tramos iguales a estos % sobre el precio de hoy. Vende solo el exceso, nunca la posicion entera (sin take profit).
 trim_limit_steps_pct: [8, 15, 25]

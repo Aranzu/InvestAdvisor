@@ -136,6 +136,14 @@ class V11FactorStep(StrictModel):
     max_pct: float = Field(gt=0.0, le=100.0)
 
 
+class V11SatelliteReduction(StrictModel):
+    """Reduccion del satelite en tramos mensuales (R15, desde 2026-12-09; ``docs/BACKTEST_CARTERA.md``, transicion)."""
+
+    start: dt.date  # mes del primer tramo
+    from_pct: float = Field(gt=0.0, le=100.0)  # peso del satelite al empezar (% del patrimonio)
+    tranches: int = Field(ge=1, le=24)  # meses hasta llegar al tope del satelite
+
+
 class V11Config(StrictModel):
     """Reglas de la estrategia v11 (``config/v11.yaml``; ver ``docs/ESTRATEGIA_v11.md``)."""
 
@@ -191,6 +199,8 @@ class V11Config(StrictModel):
     trim_price_steps_overrides: dict[str, list[float]] = Field(default_factory=dict)
     trim_min_above_price_pct: float = Field(default=1.0, ge=0.0, le=100.0)
     opportunistic_trim_monthly_pct: float | None = Field(default=None, gt=0.0, le=100.0)
+    # R15: reemplaza al recorte oportunista y a la escalera mientras el satelite este sobre la meta del mes.
+    satellite_reduction: V11SatelliteReduction | None = None
     # Presupuesto de perdida en estres: peso del factor x golpe + resto x golpe (``None`` = apagado).
     max_stress_loss_pct: float | None = Field(default=None, gt=0.0, le=100.0)
     stress_factor_shock_pct: float = Field(default=45.0, gt=0.0, le=100.0)

@@ -56,3 +56,31 @@ contra 17,9 %; 2022-2026 4,1 % contra 10,2 %.
 - Sin F-Score ni factores (la seleccion se mide aparte); sin impuestos chilenos; un solo camino historico y parametros no optimizados;
   en USD, sin el efecto del tipo de cambio.
 - El modo defensivo (R8) y el presupuesto de estres no estan en la simulacion.
+
+## Transicion desde una cartera concentrada (`swing validar`, 2026-12-09)
+
+Pregunta: partiendo de 100 % en 12 acciones concentradas (como la cartera en 2026-12), conviene llegar a nucleo 60 / defensivo 30 /
+satelite 10 sin vender, con la regla actual (~2 %/mes en rebotes sobre la SMA20 y la mitad del aporte a caja en modo defensivo), en 3 o
+6 tramos mensuales, o de una vez? 203 inicios mensuales 2007-2023, 36 meses cada uno, mismos stops, aporte de 3,5 %/mes, costos de XTB
+(`services/transicion_backtest.py`).
+
+| Inicios | Camino | Dif. 36m mediana vs vender ya | Peor 10 % | Caida max mediana | Caida max peor 10 % |
+|---|---|---:|---:|---:|---:|
+| Todos, momentum amplio | Sin ventas / regla actual / 3 tramos / de una vez | -0,4 / -0,7 / 0,0 / 0 % | -4,7 / -5,4 / -2,2 / 0 % | -17 / -17 / -14 / -14 % | -37 / -36 / -34 / -32 % |
+| Todos, un sector | idem | -0,3 / -0,5 / 0,1 / 0 % | -5,5 / -5,3 / -2,2 / 0 % | -17 / -16 / -14 / -14 % | -35 / -34 / -33 / -32 % |
+| Tras caer 15 %, amplio (13) | idem | +3,4 / +0,9 / +0,8 / 0 % | -6,0 / -6,8 / -2,2 / 0 % | -23 / -23 / -20 / -19 % | -42 / -40 / -38 / -35 % |
+| Tras caer 15 %, un sector (11) | idem | -3,6 / -5,0 / -0,7 / 0 % | -7,4 / -9,4 / -3,3 / 0 % | -21 / -21 / -18 / -18 % | -43 / -42 / -39 / -34 % |
+
+Lectura:
+1. **En retorno, los caminos casi empatan** (mediana dentro de +-1 % en 36 meses). Vender rapido no destruye valor ni lo crea.
+2. **Vender rapido baja el riesgo:** 3-4 puntos menos de caida mediana y 3-8 menos en el peor 10 %, y elimina la cola de resultados malos
+   (peor 10 % de patrimonio de -5 % a -2 % con 3 tramos).
+3. **La regla actual equivale a no hacer nada** (el recorte de 2 %/mes casi no mueve la cartera) y mandar la mitad del aporte a caja en
+   modo defensivo la deja algo peor.
+4. **Tras una caida de 15 %:** en una canasta amplia esperar gano en 62 % de los casos (rebote); en una canasta de un solo sector, como la
+   del usuario, esperar perdio en 64-73 %. Son 11-13 inicios solapados: evidencia debil.
+5. **3 tramos mensuales** capturan casi toda la baja de riesgo de vender de una vez con poco arrepentimiento.
+
+Limites: el Chandelier del backtest parte desde el precio de inicio (en la cartera real parte desde tu entrada, asi que las posiciones en
+perdida no tienen trailing y "sin ventas" convergeria mas lento que los 7 meses del backtest); defensivo = caja al 4 %; sector con la
+clasificacion de hoy; sin impuestos.

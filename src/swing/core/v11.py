@@ -191,6 +191,7 @@ def evaluate(
     (stop nuevo desde hoy). Con ledger no vacio, un ticker nuevo se ancla a su entrada.
     """
     bootstrap = not ledger
+    reducing = reduction_target(cfg, today) is not None
     calendar = SessionCalendar.us()
     regime_off = spy_vs_sma200_pct is not None and spy_vs_sma200_pct < 0
     entry_scale = cfg.regime_entry_scale if regime_off and cfg.regime_mode == "scale" else 1.0
@@ -335,7 +336,7 @@ def evaluate(
                 if item.get("price_vs_sma20_pct") is not None
                 else None,
                 "trim_to_pct": cfg.max_weight_hold_trim_pct if overweight else None,
-                "trim_ladder": _trim_ladder(price, weight, cfg, ticker, entry),
+                "trim_ladder": [] if reducing else _trim_ladder(price, weight, cfg, ticker, entry),
                 "trim_reason": _trim_reason(ticker, overweight, cfg),
                 "trim_after_pct": _trim_after(ticker, weight, overweight, cfg),
                 "alarm_sessions": alarm_sessions,
@@ -435,16 +436,21 @@ def evaluate(
             "(solo compras en el factor)"
         )
     blocks += general
-    trims = opportunistic_trims(
-        rows,
-        cfg=cfg,
-        factor_tickers=factor_set,
-        reduce_needed=bool(
-            (cfg.max_stress_loss_pct is not None and stress_loss > cfg.max_stress_loss_pct)
-            or factor_pct > cap
-            or any(STATUS_OVERWEIGHT in r["flags"] for r in rows)
-        ),
-        factor_over=factor_pct > cap,
+    reduction = satellite_reduction(rows, cfg=cfg, today=today, satellite_pct=satellite_pct, cash_pct=cash_pct)
+    trims = (
+        []
+        if reduction is not None
+        else opportunistic_trims(
+            rows,
+            cfg=cfg,
+            factor_tickers=factor_set,
+            reduce_needed=bool(
+                (cfg.max_stress_loss_pct is not None and stress_loss > cfg.max_stress_loss_pct)
+                or factor_pct > cap
+                or any(STATUS_OVERWEIGHT in r["flags"] for r in rows)
+            ),
+            factor_over=factor_pct > cap,
+        )
     )
     # El aporte mensual tambien va a caja con el regimen en contra, aunque no bloquee compras (modo ``scale``).
     contribution_blocks = list(general) + ([regime_note] if regime_note and cfg.regime_mode == "scale" else [])
@@ -457,6 +463,7 @@ def evaluate(
         positions=count,
         allocation=allocation,
         satellite_full=satellite_full,
+        reducing=reduction is not None,
     )
 
     summary = {
@@ -474,7 +481,10 @@ def evaluate(
         "stress_loss_pct": stress_loss,
         "allocation": allocation,
         "opportunistic_trims": trims,
-        "convergence": convergence_plan(cfg, allocation=allocation, stress_loss=stress_loss, equity_clp=equity_clp),
+        "satellite_reduction": reduction,
+        "convergence": convergence_plan(
+            cfg, allocation=allocation, stress_loss=stress_loss, equity_clp=equity_clp, today=today
+        ),
         "max_stress_loss_pct": cfg.max_stress_loss_pct,
         "regime_off": regime_off,
         "regime_mode": cfg.regime_mode,
@@ -508,6 +518,7 @@ def contribution_plan(
     positions: int,
     allocation: Mapping[str, Any] | None = None,
     satellite_full: bool = False,
+    reducing: bool = False,
 ) -> dict[str, Any]:
     """R12: a donde va el aporte mensual. Diversifica con dinero nuevo, sin vender nada.
 
@@ -522,8 +533,12 @@ def contribution_plan(
     # Nucleo y defensivo (si hay objetivos): reciben el aporte aunque el satelite este bloqueado, porque bajan el estres.
     buckets = _bucket_gaps(allocation)
     if buckets:
-        cash_share = cfg.contribution_cash_share_pct if below_target else 0.0
+        # R15: mientras se reduce el satelite, la caja se completa con las ventas del tramo y el aporte va entero al nucleo y
+        # al defensivo (el backtest de transicion: mandar la mitad a caja en modo defensivo dejaba la cartera algo peor).
+        cash_share = cfg.contribution_cash_share_pct if below_target and not reducing else 0.0
         reason = "nucleo y defensivo bajo su objetivo (el satelite no recibe aportes)"
+        if reducing:
+            reason += "; la caja se completa con las ventas del tramo"
         if general_blocks:
             reason = "satelite bloqueado (" + "; ".join(general_blocks) + "); " + reason
         return {"cash_share_pct": cash_share, "candidates": [], "buckets": buckets, "reason": reason}
@@ -621,6 +636,134 @@ def _trim_ladder(
     return legs
 
 
+def reduction_target(cfg: V11Config, today: dt.date) -> tuple[int, float] | None:
+    """R15: ``(tramo, meta del satelite en % del patrimonio)`` del mes de ``today``; ``None`` si no rige."""
+    red = cfg.satellite_reduction
+    if red is None or cfg.satellite_max_pct is None or today < red.start:
+        return None
+    months = (today.year - red.start.year) * 12 + today.month - red.start.month
+    step = min(months + 1, red.tranches)
+    target = red.from_pct - (red.from_pct - cfg.satellite_max_pct) * step / red.tranches
+    return step, max(target, cfg.satellite_max_pct)
+
+
+def _water_fill(weights: Sequence[float], need: float) -> float:
+    """Nivel ``L`` tal que la suma de ``max(0, w - L)`` sea ``need`` (recorta primero las mas grandes)."""
+    ordered = sorted((w for w in weights if w > 0.0), reverse=True)
+    if not ordered or need <= 0.0:
+        return ordered[0] if ordered else 0.0
+    total = 0.0
+    for i, w in enumerate(ordered):
+        total += w
+        level = (total - need) / (i + 1)
+        if i + 1 == len(ordered) or level >= ordered[i + 1]:
+            return max(level, 0.0)
+    return 0.0
+
+
+def satellite_reduction(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    cfg: V11Config,
+    today: dt.date,
+    satellite_pct: float,
+    cash_pct: float | None,
+) -> dict[str, Any] | None:
+    """R15: ventas del tramo del mes para llevar el satelite a la meta del mes (sin esperar rebotes ni plazo extra).
+
+    Orden: lo que el usuario eligio vender completo (``reduce_positions_pct``), y despues se recorta desde la posicion de mayor
+    peso hacia abajo (todas quedan en el mismo peso maximo). Las de stop tocado ya se venden por R10 y cuentan como vendidas.
+    Es idempotente: si ya vendiste el tramo, la siguiente corrida del mes no pide mas.
+    """
+    target = reduction_target(cfg, today)
+    if target is None or cfg.satellite_reduction is None:
+        return None
+    step, goal = target
+    need = (
+        satellite_pct - goal - sum(float(r.get("weight_equity_pct") or 0.0) for r in rows if STATUS_STOP in r["flags"])
+    )
+    live = [r for r in rows if STATUS_STOP not in r["flags"] and float(r.get("weight_equity_pct") or 0.0) > 0.0]
+    left = {str(r["ticker"]): float(r["weight_equity_pct"]) for r in live}
+    sold: dict[str, tuple[float, str]] = {}
+    chosen = sorted((r for r in live if r["ticker"] in cfg.reduce_positions_pct), key=lambda r: -left[str(r["ticker"])])
+    for r in chosen:
+        if need <= 1e-9:
+            break
+        ticker = str(r["ticker"])
+        amount = min(need, left[ticker] * min(1.0, cfg.reduce_positions_pct[ticker] / 100.0))
+        sold[ticker] = (amount, "venta completa elegida")
+        left[ticker] -= amount
+        need -= amount
+    if need > 1e-9:
+        level = _water_fill(list(left.values()), need)
+        for ticker, weight in left.items():
+            if weight > level + 1e-9:
+                prev = sold.get(ticker, (0.0, ""))[0]
+                sold[ticker] = (prev + weight - level, sold.get(ticker, (0.0, f"recorte a {level:.1f} %"))[1])
+                left[ticker] = level
+    by_ticker = {str(r["ticker"]): r for r in live}
+    sales = []
+    for ticker, (pp, reason) in sorted(sold.items(), key=lambda kv: -kv[1][0]):
+        row = by_ticker[ticker]
+        weight = float(row["weight_equity_pct"])
+        value = _num(row.get("value_clp")) or 0.0
+        if pp <= 0.005:
+            continue
+        sales.append(
+            {
+                "ticker": ticker,
+                "fraction": min(1.0, pp / weight),
+                "value_clp": value * min(1.0, pp / weight),
+                "weight_pct": weight,
+                "weight_after_pct": max(0.0, weight - pp),
+                "reason": reason,
+                "ret_entry_pct": row.get("ret_entry_pct"),
+            }
+        )
+    cash_gap = max(0.0, cfg.cash_target_pct - cash_pct) if cash_pct is not None else 0.0
+    return {
+        "step": step,
+        "tranches": cfg.satellite_reduction.tranches,
+        "target_pct": goal,
+        "satellite_pct": satellite_pct,
+        "need_pct": max(0.0, satellite_pct - goal),
+        "cash_gap_pct": cash_gap,
+        "sales": sales,
+    }
+
+
+def reduction_line(plan: Mapping[str, Any] | None, volumes: Mapping[str, Any] | None = None) -> str:
+    """Una linea legible del tramo del mes (stats y review)."""
+    if not plan:
+        return ""
+    head = (
+        f"Reduccion del satelite (R15), tramo {plan.get('step')} de {plan.get('tranches')}: meta del mes "
+        f"{float(plan.get('target_pct') or 0.0):.1f} % del patrimonio (hoy {float(plan.get('satellite_pct') or 0.0):.1f} %)"
+    )
+    sales = [s for s in plan.get("sales") or [] if isinstance(s, Mapping)]
+    if not sales:
+        return head + ": tramo del mes cumplido, nada que vender."
+    parts = []
+    for sale in sales:
+        raw = (volumes or {}).get(str(sale.get("ticker")))
+        fraction = float(sale.get("fraction") or 0.0)
+        shares = f"~{float(raw) * fraction:.2f} acciones, " if isinstance(raw, (int, float)) else ""
+        ret = sale.get("ret_entry_pct")
+        vs = f", {float(ret):+.1f} % vs tu entrada" if isinstance(ret, (int, float)) else ""
+        parts.append(
+            f"{sale.get('ticker')} ({shares}{float(sale.get('value_clp') or 0.0):,.0f} CLP, "
+            f"{float(sale.get('weight_pct') or 0.0):.1f} % -> {float(sale.get('weight_after_pct') or 0.0):.1f} %, "
+            f"{sale.get('reason')}{vs})"
+        )
+    gap = float(plan.get("cash_gap_pct") or 0.0)
+    tail = (
+        f" Lo vendido completa primero la caja (faltan {gap:.1f} pp para su objetivo) y el resto va al defensivo y al nucleo."
+        if gap > 0.05
+        else " Lo vendido va al defensivo y al nucleo."
+    )
+    return head + ". Vender este mes (sin esperar rebotes): " + "; ".join(parts) + "." + tail
+
+
 def opportunistic_trims(
     rows: Sequence[Mapping[str, Any]],
     *,
@@ -679,6 +822,7 @@ def convergence_plan(
     allocation: Mapping[str, Any],
     stress_loss: float,
     equity_clp: float | None,
+    today: dt.date | None = None,
 ) -> dict[str, Any] | None:
     """Meses hasta cumplir el tope de estres y los objetivos de nucleo y defensivo, con precios constantes.
 
@@ -707,12 +851,23 @@ def convergence_plan(
     ) / 200.0  # defensivo nuevo: mitad oro, mitad bonos
     trim = sat0 * (cfg.opportunistic_trim_monthly_pct or 0.0) / 100.0
 
-    def months(monthly_trim: float) -> dict[str, int | None]:
+    reduction = reduction_target(cfg, today) if today is not None else None
+    red = cfg.satellite_reduction
+
+    def goal_pct(month: int) -> float | None:
+        """Meta del satelite (% del patrimonio) en el mes ``month`` (1 = este mes) con la reduccion R15."""
+        if reduction is None or red is None or cfg.satellite_max_pct is None:
+            return None
+        step = min(reduction[0] + month - 1, red.tranches)
+        return max(red.from_pct - (red.from_pct - cfg.satellite_max_pct) * step / red.tranches, cfg.satellite_max_pct)
+
+    def months(monthly_trim: float, tranches: bool = False) -> dict[str, int | None]:
         core, defensive, sat, total, other = core0, gold0 + bond0, sat0, equity_clp, other0
         first_stress: int | None = None
         first_targets: int | None = None
         for month in range(1, 121):
-            sold = min(monthly_trim, sat)
+            goal = goal_pct(month) if tranches else None
+            sold = min(max(0.0, sat - goal / 100.0 * total) if goal is not None else monthly_trim, sat)
             sat -= sold
             total += contribution
             flow = contribution + sold
@@ -739,7 +894,9 @@ def convergence_plan(
         "monthly_contribution_clp": contribution,
         "monthly_trim_clp": trim,
         "only_contributions": months(0.0),
-        "with_trims": months(trim) if trim > 0.0 else None,
+        "with_trims": months(trim) if trim > 0.0 and reduction is None else None,
+        "with_reduction": months(0.0, tranches=True) if reduction is not None else None,
+        "reduction_tranches": red.tranches if red is not None and reduction is not None else None,
     }
 
 
@@ -765,6 +922,10 @@ def convergence_line(plan: Mapping[str, Any] | None) -> str:
     )
     if plan.get("with_trims"):
         text += f"; con recortes de {trim:,.0f} CLP/mes: {fmt(plan.get('with_trims'))}"
+    if plan.get("with_reduction"):
+        text += (
+            f"; con la reduccion en {plan.get('reduction_tranches')} tramos (R15): {fmt(plan.get('with_reduction'))}"
+        )
     return text + "."
 
 

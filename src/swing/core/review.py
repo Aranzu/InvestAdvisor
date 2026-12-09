@@ -38,6 +38,7 @@ from swing.core.v11 import (
     STATUS_STOP,
     contribution_line,
     convergence_line,
+    reduction_line,
 )
 
 RULE_STOP = "R10 stop duro tocado"
@@ -635,7 +636,10 @@ def render_review(
         )
     volumes = {row.ticker: row.context.get("volume") for row in report.rows}
     trims = [t for t in (summary.get("opportunistic_trims") or []) if isinstance(t, Mapping)]
-    if trims:
+    reduction = summary.get("satellite_reduction")
+    if isinstance(reduction, Mapping):
+        steps.append(reduction_line(reduction, volumes))
+    elif trims:
         parts = []
         for trim in trims:
             raw = volumes.get(str(trim.get("ticker")))

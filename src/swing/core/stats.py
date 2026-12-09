@@ -908,6 +908,11 @@ def v11_panel_lines(v11: Mapping[str, object]) -> list[str]:
     conv = convergence_line(_mapping(summary.get("convergence")) or None)
     if conv:
         lines.append(f"- {conv}")
+    from swing.core.v11 import reduction_line  # import local: v11 no depende de stats
+
+    reduction = reduction_line(_mapping(summary.get("satellite_reduction")) or None)
+    if reduction:
+        lines.append(f"- {reduction}")
     if summary.get("regime_off") and summary.get("regime_mode") == "scale":
         _raw_scale = summary.get("entry_risk_scale")
         _scale = float(_raw_scale) if isinstance(_raw_scale, (int, float)) else 1.0

@@ -757,6 +757,7 @@ def validar(
     """
     from swing.services.cartera_backtest import run as run_cartera
     from swing.services.estres_calibracion import run as run_estres
+    from swing.services.transicion_backtest import run as run_transicion
 
     bars_dir = (cache_dir / "bars") if cache_dir is not None else Path(__file__).resolve().parents[2] / "cache" / "bars"
     if not (bars_dir / "SPY.csv").is_file():
@@ -771,6 +772,7 @@ def validar(
     dividends = DividendsCache(bars_dir.parent / "dividends", offline=True)
     parts = [
         run_cartera(bars_dir, history, dividends.get if history is not None else None),
+        run_transicion(bars_dir, history, dividends.get if history is not None else None),
         run_estres(bars_dir, config_dir / "factors.yaml", history),
     ]
     if seleccion:
