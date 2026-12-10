@@ -139,7 +139,7 @@ mayor peso hacia abajo hasta que todas queden en el mismo peso maximo. Es idempo
 **Decision del 2026-12-09:** en diciembre solo se vende lo fundado con datos actuales y proyecciones recientes: MUX (tesis rota). AMAT,
 SPCX y SNDK salieron de la lista de venta completa (estimaciones al alza en AMAT y SNDK; SPCX sin condiciones de su tesis cumplidas).
 R15 parte en enero desde ~94 %. En junio de 2027 el satelite queda en ~25 % y la regla
-termina: vuelven el recorte oportunista y la escalera, y el resto lo hacen los aportes y los stops. Se eligio 6 tramos y 25 % (no 3 tramos y 10 %)
+termina: vuelve el recorte oportunista (la escalera sigue apagada salvo que se reactive en la config), y el resto lo hacen los aportes y los stops. Se eligio 6 tramos y 25 % (no 3 tramos y 10 %)
 por preferencia del usuario: sin prisa y sin perderse un rebote; cuales posiciones dejar es JUICIO del usuario.
 Evidencia (`swing validar`, 203 inicios 2007-2023): 6 tramos dan el mismo retorno que no vender, ~2 puntos menos de caida mediana y el peor
 10 % de patrimonio de -5 % a -3 % (la meta de 25 % no se probo aparte). No predice el precio: si los semiconductores rebotan fuerte en estos meses, esperar habria rendido mas.
@@ -153,7 +153,7 @@ llevaba la cartera a la estructura anterior (35/30/20) en ~16-18 meses. Con la e
 satelite <= 10) y un satelite de ~92 %, solo con aportes los objetivos tardan mas de 10 anos; con los recortes oportunistas, ~3 anos
 (el review muestra la convergencia).
 
-**Escalera opcional de ordenes limite (sin uso mientras rige R15; cancela las ordenes vigentes):** para cada posicion sobre su peso maximo el review propone repartir el
+**Escalera opcional de ordenes limite (desactivada desde el 2026-12-09: escalones vacios en `config/v11.yaml`; no hay ordenes vigentes, MUX se vende por tesis rota con una sola orden limite y desde enero reduce R15):** para cada posicion sobre su peso maximo el review propone repartir el
 **exceso** (no la posicion) en tres ordenes limite. Por defecto van **ancladas a tu precio de entrada media hacia arriba** (+5 %, +10 % y +15 %, `trim_ladder_anchor: entry`),
 sin quedar nunca bajo el precio de hoy + 1 %; asi no vendes con perdida, a cambio de que las posiciones muy bajo su entrada (SNDK, MU, NVDA)
 necesiten un rebote enorme y no se ejecuten por meses. Se pueden definir escalones propios por ticker (`trim_entry_steps_overrides`, hoy ninguno). El modo `price` las ancla al precio de hoy (+8 %, +15 % y +25 %, `trim_limit_steps_pct`). Vende solo

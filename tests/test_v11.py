@@ -601,8 +601,23 @@ def test_convergencia_con_aporte_regular_y_recortes() -> None:
     )
 
 
-def test_escalera_de_ordenes_limite_cubre_solo_el_exceso() -> None:
+def _ladder_cfg() -> V11Config:
+    """Config del repo con la escalera encendida (desde el 2026-12-09 viene apagada: listas de escalones vacias)."""
     shipped = load_v11()
+    assert shipped is not None
+    return shipped.model_copy(update={"trim_limit_steps_pct": [8.0, 15.0, 25.0], "trim_entry_steps_pct": [5.0, 10.0, 15.0]})
+
+
+def test_escalera_apagada_en_la_config_del_repo() -> None:
+    shipped = load_v11()
+    assert shipped is not None
+    assert shipped.trim_limit_steps_pct == [] and shipped.trim_entry_steps_pct == []
+    out = _run(shipped, [_pos("MUX", 100.0, 120.0, weight=5.0), _pos("GROY", 100.0, 100.0, weight=15.0)])
+    assert all(r["trim_ladder"] == [] for r in out["positions"])
+
+
+def test_escalera_de_ordenes_limite_cubre_solo_el_exceso() -> None:
+    shipped = _ladder_cfg()
     assert shipped is not None
     shipped = shipped.model_copy(update={"trim_ladder_anchor": "price"})
     out = _run(shipped, [_pos("AAA", 100.0, 100.0, weight=14.0)])
@@ -617,7 +632,7 @@ def test_escalera_de_ordenes_limite_cubre_solo_el_exceso() -> None:
 
 
 def test_reduccion_elegida_por_el_usuario_usa_la_escalera_sin_exceso_de_peso() -> None:
-    shipped = load_v11()
+    shipped = _ladder_cfg()
     assert shipped is not None
     cfg = shipped.model_copy(update={"reduce_positions_pct": {"AAA": 33.0}, "trim_ladder_anchor": "price"})
     out = _run(cfg, [_pos("AAA", 100.0, 100.0, weight=5.0), _pos("BBB", 100.0, 100.0, weight=5.0)])
@@ -656,7 +671,7 @@ def test_estancamiento_pide_veredicto_sin_vender() -> None:
 
 
 def test_escalera_anclada_a_la_entrada_queda_cerca_de_tu_precio() -> None:
-    shipped = load_v11()
+    shipped = _ladder_cfg()
     assert shipped is not None
     assert shipped.trim_ladder_anchor == "entry" and shipped.trim_entry_steps_pct == [5, 10, 15]
     cfg = shipped.model_copy(update={"reduce_positions_pct": {"AAA": 33.0, "BBB": 33.0, "CCC": 33.0}})
@@ -681,7 +696,7 @@ def test_escalera_anclada_a_la_entrada_queda_cerca_de_tu_precio() -> None:
 
 
 def test_escalera_con_escalones_propios_por_ticker() -> None:
-    shipped = load_v11()
+    shipped = _ladder_cfg()
     assert shipped is not None
     assert shipped.trim_entry_steps_overrides == {}
     shipped = shipped.model_copy(update={"trim_entry_steps_overrides": {"GROY": [5, 12, 20]}})
@@ -710,7 +725,7 @@ def test_take_profit_siempre_sobre_la_entrada() -> None:
 
 
 def test_escalones_sobre_el_precio_de_hoy_para_posiciones_concretas() -> None:
-    shipped = load_v11()
+    shipped = _ladder_cfg()
     assert shipped is not None
     assert shipped.trim_price_steps_overrides == {}
     assert set(shipped.reduce_positions_pct) == {"MUX"}  # 2026-12-09: solo la tesis rota se vende completa
@@ -731,7 +746,7 @@ def test_escalones_sobre_el_precio_de_hoy_para_posiciones_concretas() -> None:
 
 
 def test_escalera_hacia_un_peso_objetivo_aunque_no_exceda_el_maximo() -> None:
-    shipped = load_v11()
+    shipped = _ladder_cfg()
     assert shipped is not None
     assert shipped.reduce_to_weight_pct == {"AMD": 8, "NVDA": 8, "GROY": 8}
     out = _run(shipped, [_pos("AMD", 100.0, 100.0, weight=9.9), _pos("ZZZ", 100.0, 100.0, weight=9.9)])

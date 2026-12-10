@@ -53,7 +53,7 @@ sigue vigente. No hay horizonte ni fecha de liquidacion: no hay prisa por vender
 La diversificacion se hace con los aportes (R12), **no vendiendo posiciones en mal momento**. La alarma de -20 % pide
 un veredicto de tesis escrito en 5 sesiones; solo sale si la tesis falla (F-Score < 5, FCF negativo 2 trimestres, guia
 rebajada o evento material). No propongas
-ventas por tope de tema o de factor (salvo los recortes oportunistas y la escalera de R4b, siempre como sugerencia), ni por "ya subio mucho", ATR, FX, insiders o precio bajo una media.
+ventas por tope de tema o de factor (salvo los recortes oportunistas de R4b, siempre como sugerencia; la escalera de ordenes limite esta desactivada desde el 2026-12-09), ni por "ya subio mucho", ATR, FX, insiders o precio bajo una media.
 
 ## 3. COMO LEER EL STATS
 Lee el archivo completo antes de analizar. Usa estas secciones:

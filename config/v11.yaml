@@ -43,12 +43,14 @@ satellite_reduction:
   tranches: 6
 # Escalera opcional de ordenes limite de venta que cubre un rebote violento sin esperar el cierre: el exceso de peso sobre el maximo
 # se reparte en tramos iguales a estos % sobre el precio de hoy. Vende solo el exceso, nunca la posicion entera (sin take profit).
-trim_limit_steps_pct: [8, 15, 25]
+# 2026-12-09: escalera desactivada (listas vacias). No hay ordenes vigentes; MUX se vende por tesis rota con una sola orden limite y
+# desde enero las reducciones las hace R15. Para reactivarla: [8, 15, 25] aqui y [5, 10, 15] en trim_entry_steps_pct.
+trim_limit_steps_pct: []
 # Ancla de la escalera: `entry` = desde tu precio de entrada media hacia arriba (0 %, +5 %, +10 %: no vendes con perdida); `price` = sobre
 # el precio de hoy (+8/+15/+25 %). Un tramo nunca queda por debajo de `trim_min_above_price_pct` sobre el precio de hoy. Con `entry`, las
 # posiciones muy bajo su entrada (SNDK, MU, NVDA) necesitan un rebote enorme y su tramo puede tardar mucho o no ejecutarse.
 trim_ladder_anchor: entry
-trim_entry_steps_pct: [5, 10, 15]
+trim_entry_steps_pct: []
 trim_min_above_price_pct: 1
 # Take profit sugerido por posicion (sugerencia, no regla; la estrategia sigue sin TP fijo y el Chandelier sigue protegiendo): tu entrada
 # media + 10 %, siempre sobre tu entrada, y nunca menos que hoy + 5 %. Es el precio donde revisar cerrar lo que quede.
