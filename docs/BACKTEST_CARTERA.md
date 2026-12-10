@@ -66,10 +66,10 @@ satelite 10 sin vender, con la regla actual (~2 %/mes en rebotes sobre la SMA20 
 
 | Inicios | Camino | Dif. 36m mediana vs vender ya | Peor 10 % | Caida max mediana | Caida max peor 10 % |
 |---|---|---:|---:|---:|---:|
-| Todos, momentum amplio | Sin ventas / regla actual / 3 tramos / de una vez | -0,4 / -0,7 / 0,0 / 0 % | -4,7 / -5,4 / -2,2 / 0 % | -17 / -17 / -14 / -14 % | -37 / -36 / -34 / -32 % |
-| Todos, un sector | idem | -0,3 / -0,5 / 0,1 / 0 % | -5,5 / -5,3 / -2,2 / 0 % | -17 / -16 / -14 / -14 % | -35 / -34 / -33 / -32 % |
-| Tras caer 15 %, amplio (13) | idem | +3,4 / +0,9 / +0,8 / 0 % | -6,0 / -6,8 / -2,2 / 0 % | -23 / -23 / -20 / -19 % | -42 / -40 / -38 / -35 % |
-| Tras caer 15 %, un sector (11) | idem | -3,6 / -5,0 / -0,7 / 0 % | -7,4 / -9,4 / -3,3 / 0 % | -21 / -21 / -18 / -18 % | -43 / -42 / -39 / -34 % |
+| Todos, momentum amplio | Sin ventas / regla actual / 6 tramos / 3 tramos / de una vez | -0,4 / -0,7 / 0,0 / 0,0 / 0 % | -4,7 / -5,4 / -3,1 / -2,2 / 0 % | -17 / -17 / -15 / -14 / -14 % | -37 / -36 / -35 / -34 / -32 % |
+| Todos, un sector | idem | -0,3 / -0,5 / 0,2 / 0,1 / 0 % | -5,5 / -5,3 / -3,1 / -2,2 / 0 % | -17 / -16 / -14 / -14 / -14 % | -35 / -34 / -34 / -33 / -32 % |
+| Tras caer 15 %, amplio (13) | idem | +3,4 / +0,9 / +1,0 / +0,8 / 0 % | -6,0 / -6,8 / -3,1 / -2,2 / 0 % | -23 / -23 / -22 / -20 / -19 % | -42 / -40 / -39 / -38 / -35 % |
+| Tras caer 15 %, un sector (11) | idem | -3,6 / -5,0 / -2,3 / -0,7 / 0 % | -7,4 / -9,4 / -4,5 / -3,3 / 0 % | -21 / -21 / -19 / -18 / -18 % | -43 / -42 / -41 / -39 / -34 % |
 
 Lectura:
 1. **En retorno, los caminos casi empatan** (mediana dentro de +-1 % en 36 meses). Vender rapido no destruye valor ni lo crea.
@@ -79,7 +79,13 @@ Lectura:
    modo defensivo la deja algo peor.
 4. **Tras una caida de 15 %:** en una canasta amplia esperar gano en 62 % de los casos (rebote); en una canasta de un solo sector, como la
    del usuario, esperar perdio en 64-73 %. Son 11-13 inicios solapados: evidencia debil.
-5. **3 tramos mensuales** capturan casi toda la baja de riesgo de vender de una vez con poco arrepentimiento.
+5. **3 tramos mensuales** capturan casi toda la baja de riesgo de vender de una vez con poco arrepentimiento; **6 tramos** capturan algo
+   menos (peor 10 % de -3,1 % contra -2,2 %) a cambio de vender mas despacio.
+
+**Decision (2026-12-09, R15 en `config/v11.yaml`):** 6 tramos mensuales de enero a junio de 2027, hasta 25 % de satelite (no 10 %), y de
+25 % a 10 % solo con aportes y stops; en diciembre solo se vende MUX (tesis rota). Es un punto medio elegido por el usuario (no tiene prisa
+y no quiere perderse un rebote): el backtest simula llegar a 10 %, no a 25 %, asi que la parada en 25 % no esta probada y deja mas riesgo
+que cualquiera de los caminos con tramos.
 
 Limites: el Chandelier del backtest parte desde el precio de inicio (en la cartera real parte desde tu entrada, asi que las posiciones en
 perdida no tienen trailing y "sin ventas" convergeria mas lento que los 7 meses del backtest); defensivo = caja al 4 %; sector con la

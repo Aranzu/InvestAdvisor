@@ -713,7 +713,7 @@ def test_escalones_sobre_el_precio_de_hoy_para_posiciones_concretas() -> None:
     shipped = load_v11()
     assert shipped is not None
     assert shipped.trim_price_steps_overrides == {}
-    assert set(shipped.reduce_positions_pct) == {"AMAT", "SPCX", "SNDK", "MUX"}  # AMD solo reduce su exceso (opcion B)
+    assert set(shipped.reduce_positions_pct) == {"MUX"}  # 2026-12-09: solo la tesis rota se vende completa
     cfg = shipped.model_copy(
         update={
             "reduce_positions_pct": {"AAA": 100.0, "BBB": 100.0},
@@ -772,15 +772,16 @@ def test_satelite_sobre_su_tope_bloquea_compras_de_acciones_sin_vender() -> None
 def test_reduccion_del_satelite_en_seis_tramos_hasta_25() -> None:
     shipped = load_v11()
     assert shipped is not None and shipped.satellite_reduction is not None
-    # Regla adoptada: 99 % -> 25 % en 6 tramos mensuales desde diciembre de 2026; despues termina (solo aportes y stops).
-    assert v11.reduction_target(shipped, dt.date(2026, 11, 30)) is None
-    dec = v11.reduction_target(shipped, dt.date(2026, 12, 9))
+    # Regla adoptada: ~94 % -> 25 % en 6 tramos mensuales desde enero de 2027; en diciembre no rige (solo ventas fundadas).
+    assert shipped.reduce_positions_pct == {"MUX": 100}
+    assert v11.reduction_target(shipped, dt.date(2026, 12, 9)) is None
     jan = v11.reduction_target(shipped, dt.date(2027, 1, 5))
-    may = v11.reduction_target(shipped, dt.date(2027, 5, 20))
-    assert dec is not None and dec[0] == 1 and abs(dec[1] - 86.67) < 0.01
-    assert jan is not None and abs(jan[1] - 74.33) < 0.01
-    assert may == (6, 25.0)
-    assert v11.reduction_target(shipped, dt.date(2027, 6, 1)) is None
+    feb = v11.reduction_target(shipped, dt.date(2027, 2, 3))
+    jun = v11.reduction_target(shipped, dt.date(2027, 6, 20))
+    assert jan is not None and jan[0] == 1 and abs(jan[1] - 82.5) < 0.01
+    assert feb is not None and abs(feb[1] - 71.0) < 0.01
+    assert jun == (6, 25.0)
+    assert v11.reduction_target(shipped, dt.date(2027, 7, 1)) is None
 
     def row(ticker: str, weight: float) -> dict[str, object]:
         return {**_pos(ticker, 100.0, 120.0, weight=weight), "value_clp": weight * 1_000_000.0}
@@ -790,19 +791,20 @@ def test_reduccion_del_satelite_en_seis_tramos_hasta_25() -> None:
 
     cfg = shipped.model_copy(update={"reduce_positions_pct": {"SELL": 100.0}})
     rows = [row("BIG", 40.0), row("MID", 30.0), row("SELL", 10.0), row("SMA", 5.0)]  # satelite 85 %
-    out = run(rows, dt.date(2027, 1, 5))  # meta 74,33: hay que bajar 10,67 pp
+    out = run(rows, dt.date(2027, 2, 3))  # meta 71,0: hay que bajar 14 pp
     plan = out["summary"]["satellite_reduction"]
     sales = {s["ticker"]: s for s in plan["sales"]}
     assert sales["SELL"]["fraction"] == 1.0 and sales["SELL"]["reason"] == "venta completa elegida"
-    assert abs(sum(s["weight_pct"] - s["weight_after_pct"] for s in plan["sales"]) - 10.67) < 0.01
-    assert abs(sales["BIG"]["weight_after_pct"] - 39.33) < 0.01 and "MID" not in sales  # recorta desde la mayor
+    assert abs(sum(s["weight_pct"] - s["weight_after_pct"] for s in plan["sales"]) - 14.0) < 0.01
+    assert abs(sales["BIG"]["weight_after_pct"] - 36.0) < 0.01 and "MID" not in sales  # recorta desde la mayor
     # Mientras rige: sin escalera ni recorte oportunista.
     assert all(r["trim_ladder"] == [] for r in out["positions"])
     assert out["summary"]["opportunistic_trims"] == []
     assert "Reduccion del satelite (R15), tramo 2 de 6" in v11.reduction_line(plan)
     # Idempotente: con el tramo ya vendido no pide mas.
-    again = run([row("BIG", 39.0), row("MID", 30.0), row("SMA", 5.0)], dt.date(2027, 1, 20))
+    again = run([row("BIG", 36.0), row("MID", 30.0), row("SMA", 5.0)], dt.date(2027, 2, 20))
     assert again["summary"]["satellite_reduction"]["sales"] == []
     assert "tramo del mes cumplido" in v11.reduction_line(again["summary"]["satellite_reduction"])
-    # Despues del ultimo tramo la regla termina.
-    assert run(rows, dt.date(2027, 6, 2))["summary"]["satellite_reduction"] is None
+    # Antes del inicio y despues del ultimo tramo la regla no rige.
+    assert run(rows, dt.date(2026, 12, 9))["summary"]["satellite_reduction"] is None
+    assert run(rows, dt.date(2027, 7, 2))["summary"]["satellite_reduction"] is None

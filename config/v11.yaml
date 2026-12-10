@@ -30,14 +30,15 @@ overweight_orders: false
 # 1,5 M CLP al mes, ~2 % (~0,7 M) lleva la cartera a su estructura objetivo en ~16-18 meses (docs/CALIBRACION_ESTRES.md).
 opportunistic_trim_monthly_pct: 2
 # R15 (2026-12-09, `swing validar`, docs/BACKTEST_CARTERA.md "Transicion"): el satelite baja desde from_pct hasta to_pct en `tranches`
-# tramos mensuales, sin esperar rebotes (metas: dic 86,7 %, ene 74,3 %, feb 62,0 %, mar 49,7 %, abr 37,3 %, may-2027 25 %). Orden: las
-# ventas completas elegidas (reduce_positions_pct; en diciembre son todo el tramo) y luego se recorta desde la posicion de mayor peso.
-# Mientras rige reemplaza al recorte oportunista y a la escalera, y el aporte va entero al nucleo y al defensivo (la caja se completa con
-# lo vendido). Despues de mayo la regla termina: el satelite baja de 25 % a su tope de 10 % solo con aportes y stops, sin prisa.
+# tramos mensuales, sin esperar rebotes (metas: ene 82,5 %, feb 71,0 %, mar 59,5 %, abr 48,0 %, may 36,5 %, jun-2027 25 %). Orden: las ventas completas
+# elegidas (reduce_positions_pct) y luego se recorta desde la posicion de mayor peso. Parte en enero (decision del 2026-12-09: en
+# diciembre solo se vende lo fundado con datos actuales, MUX por tesis rota; from_pct = satelite tras esa venta). Antes de `start` y
+# despues del ultimo tramo rigen el recorte oportunista y la escalera; mientras rige los reemplaza y el aporte va entero al nucleo y
+# al defensivo (la caja se completa con lo vendido). Despues de junio el satelite baja de 25 % a su tope de 10 % solo con aportes y stops.
 # Backtest: 6 tramos dan el mismo retorno que no vender con ~2 puntos menos de caida mediana (la meta de 25 % no se probo aparte).
 satellite_reduction:
-  start: 2026-12-01  # mes del primer tramo (diciembre); el motor usa la fecha de los datos
-  from_pct: 99.0
+  start: 2027-01-01  # mes del primer tramo; el motor usa la fecha de los datos
+  from_pct: 94.0
   to_pct: 25.0
   tranches: 6
 # Escalera opcional de ordenes limite de venta que cubre un rebote violento sin esperar el cierre: el exceso de peso sobre el maximo
@@ -62,7 +63,9 @@ trim_price_steps_overrides: {}
 # tramos iguales. Plan de concentracion IA (2026-11-23): dejar las mejores del factor (AVGO, ASML, MU, SNDK y NVDA reducida al peso maximo)
 # y vender el resto (AMAT y SPCX completos) en la escalera. Opcion B (2026-11-23): AMD, NVDA y GROY solo reducen su exceso sobre el peso
 # maximo (hasta 8 %), desde tu entrada hacia arriba; AMAT y SPCX usan escalones sobre el precio de hoy. Ranking en docs/ESTRATEGIA_v11.md.
-reduce_positions_pct: {AMAT: 100, SPCX: 100, SNDK: 100, MUX: 100}
+# 2026-12-09: solo MUX (tesis rota con evidencia primaria). AMAT, SPCX y SNDK salieron de la lista: sus datos actuales y revisiones
+# de analistas no justifican venderlas completas (AMAT y SNDK con estimaciones al alza; SPCX sin ninguna condicion de su tesis cumplida).
+reduce_positions_pct: {MUX: 100}
 # Opcion B: AMD, NVDA y GROY se llevan a 8 % del patrimonio con la escalera, aunque hoy no excedan el maximo de 10 % (evita que la
 # escalera aparezca y desaparezca cuando el peso oscila alrededor del 10 %).
 reduce_to_weight_pct: {AMD: 8, NVDA: 8, GROY: 8}

@@ -18,13 +18,13 @@ de metodos conocidos, no un sistema derivado de una sola fuente. Los parametros 
 - **Sin horizonte ni fecha de liquidacion** (decision del 2026-11-20): la estrategia no tiene plazo y no hay prisa
   por vender.
 - Factor IA: hasta el 2026-12-08 se queria **reducir sin forzar cierres** en mal momento. **Decision del 2026-12-09:** se reduce el
-  satelite a 25 % en 6 tramos mensuales (R15), tambien con posiciones en perdida: el backtest de transicion (`docs/BACKTEST_CARTERA.md`) mostro
+  satelite a 25 % en 6 tramos mensuales desde enero de 2027 (R15), tambien con posiciones en perdida: el backtest de transicion (`docs/BACKTEST_CARTERA.md`) mostro
   el mismo retorno que no vender, con menos caida y sin la cola mala; la regla anterior (2 %/mes en rebotes) equivalia a no hacer nada.
 - Revision diaria de alarmas tras el cierre; entre alarmas no se opera.
 - **Estructura (decision del 2026-12-09):** nucleo (ETF S&P 500) 60 %, defensivo (oro y renta fija) 25 %, satelite (acciones) **<= 10 %**,
   caja ~5 %. Motivo: el backtest sin sesgo de supervivencia (`docs/BACKTEST_CARTERA.md`) mostro que el satelite por momentum rinde
   3,5 % anual contra 10,2 % del SPY y solo baja la caida; 35/30/35 dio 6,3 % con -30 % de caida y 55 SPY / 45 defensivo 7,7 % con
-  -34 %. El nucleo lleva el retorno. El satelite baja con **R15** (a 25 % en 6 tramos mensuales desde diciembre de 2026, luego con aportes), sin compras de acciones mientras este sobre su tope;
+  -34 %. El nucleo lleva el retorno. El satelite baja con **R15** (a 25 % en 6 tramos mensuales desde enero de 2027, luego con aportes), sin compras de acciones mientras este sobre su tope;
   las posiciones que salen no se reemplazan y los aportes van al nucleo y al defensivo. El filtro de tendencia sobre
   el nucleo (a caja con SPY bajo su SMA200 a fin de mes: 8,5 % anual y -28 % de caida en el backtest) **no se adopto**: queda como
   opcion, pendiente de su efecto tributario y de las salidas falsas.
@@ -46,7 +46,7 @@ de metodos conocidos, no un sistema derivado de una sola fuente. Los parametros 
 | R11 | Re-entrada tras un stop | no antes de 10 sesiones (`screen` lo aplica); ademas SMA50 recuperada y RS 3M > 0 |
 | R12 | Destino del aporte mensual | con nucleo o defensivo bajo su objetivo: 50 % a caja mientras este bajo su objetivo (0 % mientras rige R15) y el resto primero al **defensivo** y luego al **nucleo**. Sin objetivos pendientes: con un bloqueo general, a caja; con el satelite en su tope, al nucleo; si no, a posiciones **fuera del factor IA** en OK y con cupo |
 | R14 | Tope del satelite (acciones individuales, % del patrimonio) | <= 10 %: sobre el tope no hay compras de acciones (salvo el bolsillo libre de 3 %) |
-| R15 | Reduccion del satelite (desde 2026-12-09) | de 99 % a 25 % en 6 tramos mensuales (metas: dic 86,7 %, ene 74,3 %, feb 62,0 %, mar 49,7 %, abr 37,3 %, may-2027 25 %; luego a 10 % solo con aportes y stops). Cada mes se vende lo que exceda la meta del mes: primero las ventas completas elegidas (`reduce_positions_pct`), luego se recorta desde la posicion de mayor peso. Sin esperar rebotes. Mientras rige reemplaza al recorte oportunista y a la escalera, y el aporte va entero al nucleo y al defensivo (la caja se completa con lo vendido) |
+| R15 | Reduccion del satelite (desde 2026-12-09) | de ~94 % (tras vender MUX) a 25 % en 6 tramos mensuales desde enero de 2027 (metas: ene 82,5 %, feb 71,0 %, mar 59,5 %, abr 48,0 %, may 36,5 %, jun-2027 25 %; luego a 10 % solo con aportes y stops). Cada mes se vende lo que exceda la meta del mes: primero las ventas completas elegidas (`reduce_positions_pct`), luego se recorta desde la posicion de mayor peso. Sin esperar rebotes. Mientras rige reemplaza al recorte oportunista y a la escalera, y el aporte va entero al nucleo y al defensivo (la caja se completa con lo vendido) |
 | R13 | (retirada) Riesgo agregado del factor IA: lo cubre el presupuesto de estres de R3 | solo informa |
 
 Base de pesos: patrimonio (equity XTB, incluye caja). **Ancla** del stop: la entrada; para las posiciones
@@ -134,9 +134,11 @@ previas a v11, el precio de la primera sesion v11 (se fija una sola vez y el sto
 
 ### Reduccion del satelite en 6 tramos (R15, desde 2026-12-09)
 Cada mes el review calcula la meta del satelite (`satellite_reduction` en `config/v11.yaml`: desde 99 % hasta 25 % en 6 tramos) y
-pide vender lo que la exceda, en este orden: AMAT, SPCX, SNDK y MUX completas (`reduce_positions_pct`), y luego un recorte desde la posicion de
+pide vender lo que la exceda, en este orden: las ventas completas elegidas (`reduce_positions_pct`, hoy solo MUX), y luego un recorte desde la posicion de
 mayor peso hacia abajo hasta que todas queden en el mismo peso maximo. Es idempotente: si ya vendiste el tramo, no pide mas ese mes. El
-tramo de diciembre son solo las ventas completas ya decididas (MUX, AMAT, SPCX y SNDK). En mayo de 2027 el satelite queda en ~25 % y la regla
+**Decision del 2026-12-09:** en diciembre solo se vende lo fundado con datos actuales y proyecciones recientes: MUX (tesis rota). AMAT,
+SPCX y SNDK salieron de la lista de venta completa (estimaciones al alza en AMAT y SNDK; SPCX sin condiciones de su tesis cumplidas).
+R15 parte en enero desde ~94 %. En junio de 2027 el satelite queda en ~25 % y la regla
 termina: vuelven el recorte oportunista y la escalera, y el resto lo hacen los aportes y los stops. Se eligio 6 tramos y 25 % (no 3 tramos y 10 %)
 por preferencia del usuario: sin prisa y sin perderse un rebote; cuales posiciones dejar es JUICIO del usuario.
 Evidencia (`swing validar`, 203 inicios 2007-2023): 6 tramos dan el mismo retorno que no vender, ~2 puntos menos de caida mediana y el peor
@@ -178,7 +180,8 @@ operativo >= 30 %, y revisiones de EPS al alza con mas alzas que bajas de analis
 Resultado con la opcion B: el factor IA baja de ~50 % a ~36 % (AVGO 7,9 + ASML 6,0 + MU 5,7 + SNDK 0,9 + NVDA 8,0 + AMD 8,0), aun sobre el tope de 30 %, que se alcanza con los aportes (la version que vendia AMD completa llegaba a ~28 %), y se liberan ~19 % del
 patrimonio (~7,7 M CLP) para el defensivo y el nucleo. Se ejecuta con la escalera de ordenes limite **desde tu entrada hacia arriba (0 %, +5 %, +10 %)**
 para el exceso de AMD, NVDA y GROY; AMAT y SPCX se venden completas (`reduce_positions_pct` al 100 %) con escalones sobre el precio de hoy (`trim_price_steps_overrides`, hoy ninguno). **Decision del 2026-11-23:** AMAT, SPCX, SNDK y MUX se venden **completas** (`reduce_positions_pct` al 100 %) desde tu entrada +5 % hacia arriba (+5/+10/+15 %), aunque eso exija un rebote grande (AMAT +25 %, SPCX +22 %, MUX +43 %, SNDK +114 %), que pueden quedar bajo tu entrada. Es JUICIO, no regla; los puntos son
-una guia, no un modelo validado.
+una guia, no un modelo validado. **Revision del 2026-12-09:** con datos actuales solo MUX se mantiene en la lista de venta completa (tesis rota);
+AMAT, SPCX y SNDK salieron.
 
 Las posiciones con **peso objetivo** (`reduce_to_weight_pct`: AMD, NVDA y GROY a 8 %) mantienen su escalera aunque el peso baje del maximo de 10 %,
 para que las ordenes no aparezcan y desaparezcan mientras el peso oscila.
